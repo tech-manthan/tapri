@@ -1,0 +1,161 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../core/api.dart';
+import '../core/content_filter.dart';
+import '../core/flags.dart';
+import '../core/models.dart';
+import '../core/session.dart';
+import '../services/ads.dart';
+import '../services/auth_service.dart';
+import '../services/chat_transport.dart';
+import '../services/tapri_api.dart';
+
+enum Stage { loading, signedOut, needsProfile, ready }
+
+/// App-wide state: who is signed in, their flags and limits.
+class AppState extends ChangeNotifier {
+  final ApiClient client;
+  final TapriApi api;
+  final PhoneAuthService auth;
+  final SessionStore session;
+  final AdsService ads;
+  final ChatTransport Function() newTransport;
+
+  AppState({
+    required this.client,
+    required this.auth,
+    required this.session,
+    required this.ads,
+    ChatTransport Function()? newTransport,
+    TapriApi? api,
+  })  : api = api ?? TapriApi(client),
+        newTransport = newTransport ?? LiveKitChatTransport.new {
+    client.onUnauthorized = _signedOutByServer;
+  }
+
+  Stage stage = Stage.loading;
+  Me? me;
+  FeatureFlags flags = FeatureFlags.empty;
+  int? skipsLeft;
+  int freeSkipsPerDay = 20;
+  int online = 0;
+  int rulesVersion = 1;
+  ContentFilter filter = ContentFilter();
+  MatchFilters matchFilters = const MatchFilters();
+  String? mood;
+  String? error;
+
+  /// No ads for Plus members, and only when the banner_ads flag is on.
+  bool get showAds => flags.usable('banner_ads') && !(me?.plus ?? false);
+
+  Future<void> boot() async {
+    final token = await session.readToken();
+    if (token == null) {
+      _set(Stage.signedOut);
+      return;
+    }
+    client.token = token;
+    try {
+      await refresh();
+    } on ApiException catch (e) {
+      if (e.status == 401 || e.status == 403) {
+        await _clear();
+      } else {
+        error = e.message;
+        // Offline at launch: still let them in to retry from home.
+        _set(me == null ? Stage.signedOut : Stage.ready);
+      }
+    }
+  }
+
+  Future<void> refresh() async {
+    final c = await api.config();
+    _apply(c);
+  }
+
+  void _apply(AppConfigData c) {
+    me = c.me;
+    flags = c.flags;
+    skipsLeft = c.skipsLeft;
+    freeSkipsPerDay = c.freeSkipsPerDay;
+    online = c.online;
+    rulesVersion = c.rulesVersion;
+    filter = ContentFilter(extraWords: c.extraBlockedWords);
+    _set(c.me.profileComplete && c.me.rulesAccepted ? Stage.ready : Stage.needsProfile);
+  }
+
+  Future<int> sendCode(String phone) => auth.sendCode(phone);
+
+  Future<void> verify(String phone, String code) async {
+    final r = await auth.verify(phone, code, await session.deviceId());
+    client.token = r.token;
+    await session.saveToken(r.token);
+    me = r.me;
+    await refresh();
+  }
+
+  /// Saves the sign-up details: birth date (once), rules, nickname and interests.
+  Future<void> saveProfile({
+    DateTime? dateOfBirth,
+    bool acceptRules = false,
+    String? nickname,
+    String? avatar,
+    List<String>? interests,
+    List<String>? languages,
+  }) async {
+    me = await api.updateProfile(
+      dateOfBirth: dateOfBirth,
+      acceptRulesVersion: acceptRules ? rulesVersion : null,
+      nickname: nickname,
+      avatar: avatar,
+      interests: interests,
+      languages: languages,
+    );
+    await refresh();
+  }
+
+  void setSkipsLeft(int? v) {
+    skipsLeft = v;
+    notifyListeners();
+  }
+
+  void setFilters(MatchFilters f) {
+    matchFilters = f;
+    notifyListeners();
+  }
+
+  void setMood(String? m) {
+    mood = m;
+    notifyListeners();
+  }
+
+  Future<void> logout() async {
+    try {
+      await api.logout();
+    } catch (_) {}
+    await _clear();
+  }
+
+  Future<void> deleteAccount() async {
+    await api.deleteAccount();
+    await _clear();
+  }
+
+  void _signedOutByServer() {
+    if (stage == Stage.signedOut) return;
+    _clear();
+  }
+
+  Future<void> _clear() async {
+    client.token = null;
+    await session.saveToken(null);
+    me = null;
+    flags = FeatureFlags.empty;
+    _set(Stage.signedOut);
+  }
+
+  void _set(Stage s) {
+    stage = s;
+    notifyListeners();
+  }
+}

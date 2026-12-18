@@ -1,0 +1,179 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:tapri/core/api.dart';
+import 'package:tapri/core/session.dart';
+import 'package:tapri/main.dart';
+import 'package:tapri/screens/sign_up_screen.dart';
+import 'package:tapri/services/ads.dart';
+import 'package:tapri/services/auth_service.dart';
+import 'package:tapri/services/chat_transport.dart';
+import 'package:tapri/state/app_state.dart';
+
+import 'fake_server.dart';
+
+void main() {
+  late FakeServer server;
+  late AppState app;
+  late LoopbackTransport peer;
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    server = FakeServer();
+    final client = ApiClient('https://test', client: server.client);
+    app = AppState(
+      client: client,
+      auth: ServerPhoneAuth(client),
+      session: SessionStore(),
+      ads: const NoAds(),
+      newTransport: () {
+        final (mine, theirs) = LoopbackTransport.pair();
+        peer = theirs;
+        return mine;
+      },
+    );
+  });
+
+  tearDown(() => AgeGateScreen.pickDateForTest = null);
+
+  Future<void> signUp(WidgetTester tester, {required DateTime dob}) async {
+    await tester.pumpWidget(TapriApp(state: app));
+    await app.boot();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('get_started')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('phone')), '9876543210');
+    await tester.tap(find.byKey(const Key('continue')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('code')), '123456');
+    await tester.tap(find.byKey(const Key('continue')));
+    await tester.pumpAndSettle();
+    AgeGateScreen.pickDateForTest = (_) async => dob;
+    await tester.tap(find.byKey(const Key('dob')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('rules')));
+    await tester.tap(find.byKey(const Key('continue')));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('under 18 cannot get in', (tester) async {
+    final now = DateTime.now();
+    await signUp(tester, dob: DateTime(now.year - 16, now.month, now.day));
+    expect(find.text('Tapri is only for people 18 and over.'), findsOneWidget);
+    expect(server.calls.where((c) => c == 'PUT /me/profile'), isEmpty, reason: 'blocked on the phone first');
+  });
+
+  testWidgets('wrong code shows the server message', (tester) async {
+    await tester.pumpWidget(TapriApp(state: app));
+    await app.boot();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('get_started')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('phone')), '9876543210');
+    await tester.tap(find.byKey(const Key('continue')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('code')), '000000');
+    await tester.tap(find.byKey(const Key('continue')));
+    await tester.pumpAndSettle();
+    expect(find.text("That code isn't right."), findsOneWidget);
+  });
+
+  testWidgets('sign up, match, chat, report with the last messages', (tester) async {
+    await signUp(tester, dob: DateTime(1998, 5, 4));
+
+    // Profile
+    expect(find.text('Make it yours'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('nickname')), 'Chaiwala');
+    for (final i in ['Cricket', 'Movies', 'Music']) {
+      await tester.tap(find.text(i));
+    }
+    await tester.scrollUntilVisible(find.byKey(const Key('save_profile')), 300, scrollable: find.byType(Scrollable).first);
+    await tester.tap(find.byKey(const Key('save_profile')));
+    await tester.pumpAndSettle();
+
+    // Home
+    expect(find.text('Hi Chaiwala'), findsOneWidget);
+    expect(find.text('42 online now'), findsOneWidget);
+    expect(find.text('20 of 20 skips left today'), findsOneWidget);
+
+    // Match and chat
+    await tester.tap(find.byKey(const Key('start_text')));
+    await tester.pumpAndSettle();
+    expect(find.text('Asha'), findsOneWidget);
+    expect(find.text("This chat isn't saved. Be kind."), findsOneWidget);
+
+    await tester.enterText(find.byKey(const Key('message')), 'hello!');
+    await tester.tap(find.byKey(const Key('send')));
+    await tester.pumpAndSettle();
+    expect(find.text('hello!'), findsOneWidget);
+    expect(peer.sent, isEmpty);
+
+    await peer.sendMessage('p1', 'hi, cricket fan?', DateTime.now());
+    await tester.pumpAndSettle();
+    expect(find.text('hi, cricket fan?'), findsOneWidget);
+
+    // The filter stops a phone number before it leaves the phone.
+    await tester.enterText(find.byKey(const Key('message')), 'my number 98765 43210');
+    await tester.tap(find.byKey(const Key('send')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('notice')), findsOneWidget);
+
+    // Report
+    await tester.tap(find.byKey(const Key('chat_menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Report'));
+    await tester.pumpAndSettle();
+    expect(find.text('The last 20 messages are sent with your report, only for review.'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('reason_harassment')));
+    await tester.scrollUntilVisible(find.byKey(const Key('send_report')), 200, scrollable: find.byType(Scrollable).last);
+    await tester.tap(find.byKey(const Key('send_report')));
+    await tester.pumpAndSettle();
+
+    final r = server.lastReport!;
+    expect(r['reason'], 'harassment');
+    expect(r['room_id'], 'room-1');
+    expect(r['reported_user_id'], 'peer-1');
+    expect((r['messages'] as List).map((m) => m['text']), ['hello!', 'hi, cricket fan?']);
+    expect((r['messages'] as List).map((m) => m['from']), ['me', 'them']);
+    // Back home after the report.
+    expect(find.text('Hi Chaiwala'), findsOneWidget);
+  });
+
+  testWidgets('skip counts down and finds the next person', (tester) async {
+    server
+      ..dobSet = true
+      ..rules = true
+      ..nickname = 'Chaiwala'
+      ..interests = ['A', 'B', 'C'];
+    await app.session.saveToken('tok');
+    await tester.pumpWidget(TapriApp(state: app));
+    await app.boot();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('start_text')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('20 left'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('skip')));
+    await tester.pumpAndSettle();
+    expect(server.calls, contains('POST /match/leave'));
+    expect(find.textContaining('19 left'), findsOneWidget, reason: 'new match after the skip');
+  });
+
+  testWidgets('a bad packet from the other side never crashes the chat', (tester) async {
+    server
+      ..dobSet = true
+      ..rules = true
+      ..nickname = 'Chaiwala'
+      ..interests = ['A', 'B', 'C'];
+    await app.session.saveToken('tok');
+    await tester.pumpWidget(TapriApp(state: app));
+    await app.boot();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('start_text')));
+    await tester.pumpAndSettle();
+    expect(ChatWire.decode('{"t":"msg","text":{"x":1}}'.codeUnits), isNull);
+    await peer.sendMessage('p1', '<b>not html</b> \u202Eevil', DateTime.now());
+    await tester.pumpAndSettle();
+    expect(find.textContaining('not html'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}
