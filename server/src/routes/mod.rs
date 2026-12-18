@@ -31,6 +31,7 @@ pub fn router() -> Router<AppState> {
         .route("/grievances", post(safety::create_grievance))
         .route("/rewards/skips", post(growth::claim_rewarded_skips))
         .route("/rewards/streak", post(growth::claim_streak))
+        .route("/rewards/admob-ssv", get(growth::admob_ssv))
         .route("/buddy/reply", post(growth::buddy_reply))
         .route("/purchases/verify", post(growth::verify_purchase))
         .route("/gifts", get(growth::list_gifts).post(growth::send_gift))

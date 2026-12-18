@@ -11,6 +11,9 @@ redis:
 keys:
   devkey: CHANGE_ME_livekit_secret_at_least_32_chars_long
 room:
+  # Only the Tapri server creates rooms. A leaked join token can't be used to
+  # open a room of its own, and nobody can join a room the server didn't make.
+  auto_create: false
   empty_timeout: 30
   max_participants: 2
 logging:

@@ -8,9 +8,9 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::auth::{AuthUser, UserRow, USER_COLS};
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppJson, AppResult};
 use crate::state::AppState;
-use crate::validate::{age_on, clean_tags, valid_nickname};
+use crate::validate::{age_on, clean_tags, valid_nickname, valid_region};
 
 pub async fn load_user(state: &AppState, id: Uuid) -> AppResult<UserRow> {
     sqlx::query_as(&format!("SELECT {USER_COLS} FROM users WHERE id = $1"))
@@ -83,7 +83,7 @@ const AVATARS: &[&str] = &["chai", "kite", "lotus", "tiger", "peacock", "mango",
 pub async fn put_profile(
     State(state): State<AppState>,
     AuthUser(u): AuthUser,
-    Json(p): Json<ProfileUpdate>,
+    AppJson(p): AppJson<ProfileUpdate>,
 ) -> AppResult<Json<Value>> {
     let mut tx = state.db.begin().await?;
 
@@ -115,6 +115,15 @@ pub async fn put_profile(
                 .bind(u.id)
                 .execute(&mut *tx)
                 .await?;
+            // Ban the phones this account signed in on too, so a second number on
+            // the same phone doesn't get another try.
+            sqlx::query(
+                "INSERT INTO bans (id, device_id, user_id, reason)
+                 SELECT gen_random_uuid(), device_id, $1, 'under_18' FROM devices WHERE user_id = $1",
+            )
+            .bind(u.id)
+            .execute(&mut *tx)
+            .await?;
             sqlx::query("UPDATE users SET status = 'banned', token_version = token_version + 1 WHERE id = $1")
                 .bind(u.id)
                 .execute(&mut *tx)
@@ -149,8 +158,7 @@ pub async fn put_profile(
         sqlx::query("UPDATE users SET languages = $2 WHERE id = $1").bind(u.id).bind(&clean).execute(&mut *tx).await?;
     }
     if let Some(r) = &p.region {
-        let r = r.trim();
-        let r = if r.is_empty() { None } else { Some(r.chars().take(40).collect::<String>()) };
+        let r = valid_region(r).map_err(|m| AppError::bad_request("bad_region", m))?;
         sqlx::query("UPDATE users SET region = $2 WHERE id = $1").bind(u.id).bind(r).execute(&mut *tx).await?;
     }
     if let Some(v) = p.accept_rules_version {

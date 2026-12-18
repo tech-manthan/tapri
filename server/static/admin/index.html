@@ -78,7 +78,7 @@ async function reports() {
     <tr><td class="${new Date(r.due_at) < new Date(now) ? "late" : ""}">${when(r.due_at)}</td>
     <td>${esc(r.reported_nickname || "deleted")}<div class="lbl">karma ${esc(r.reported_karma)} · ${esc(r.previous_reports)} earlier reports</div></td>
     <td><span class="pill">${esc(r.reason)}</span><div>${esc(r.details)}</div></td>
-    <td><div class="msgs">${(r.messages || []).map(m => `<div><b class="${m.from === "them" ? "them" : "me"}">${m.from === "them" ? "Reported" : "Reporter"}:</b> ${esc(m.text)}</div>`).join("") || '<span class="lbl">None sent</span>'}</div></td>
+    <td><div class="msgs">${(r.messages || []).length ? '<div class="lbl">As sent by the reporter\'s phone. Not checked by the server.</div>' : ""}${(r.messages || []).map(m => `<div><b class="${m.from === "reported" ? "them" : "me"}">${m.from === "reported" ? "Reported" : "Reporter"}:</b> ${esc(m.text)}</div>`).join("") || '<span class="lbl">None sent</span>'}</div></td>
     <td><button class="btn ghost" onclick="resolve('${r.id}','dismiss')">Dismiss</button>
         <button class="btn" onclick="resolve('${r.id}','warn')">Warn</button>
         <button class="btn bad" onclick="resolve('${r.id}','ban')">Ban</button></td></tr>`).join("")}</table>`);

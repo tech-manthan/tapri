@@ -10,8 +10,9 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::auth::issue_session;
+use crate::client_ip::ClientIp;
 use crate::crypto::ct_eq;
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppJson, AppResult};
 use crate::routes::me::me_json;
 use crate::state::AppState;
 use crate::validate::normalize_phone;
@@ -38,42 +39,66 @@ pub async fn is_banned(state: &AppState, phone_hash: Option<&[u8]>, device_id: O
     Ok(row.0 > 0)
 }
 
+/// Most codes one number can be sent in a day, and most code tries in a day.
+const MAX_SENDS_PER_DAY: i32 = 10;
+const MAX_TRIES_PER_DAY: i32 = 20;
+
+fn otp_limit_error(wait: u64) -> AppError {
+    AppError::too_many("otp_limit", "Too many codes sent. Wait a few minutes and try again.", Some(wait))
+}
+
 /// Issue a code. Shared by app sign-in and the web account-deletion page.
+///
+/// The rate checks and the write are one statement, so parallel requests can't
+/// slip past the limits. A new code inside the same 15-minute window keeps the
+/// wrong-try count, so asking for a fresh code doesn't buy fresh guesses.
 pub async fn send_code(state: &AppState, phone_raw: &str) -> AppResult<String> {
     let phone = normalize_phone(phone_raw)
         .ok_or_else(|| AppError::bad_request("bad_phone", "Enter a 10-digit Indian mobile number."))?;
-    if !state.limiter.check("otp-global", 2000, Duration::from_secs(60)) {
+    if !state.limiter.check("otp-global", state.cfg.otp_global_per_min, Duration::from_secs(60)) {
         return Err(AppError::too_many("busy", "Too many requests. Try again in a minute.", Some(60)));
     }
     let ph = state.crypto.hash(&phone);
-    let existing: Option<(i32, chrono::DateTime<Utc>)> =
-        sqlx::query_as("SELECT sent_count, window_start FROM otp_codes WHERE phone_hash = $1")
-            .bind(&ph)
-            .fetch_optional(&state.db)
-            .await?;
-    let now = Utc::now();
-    let (count, window_start) = match existing {
-        Some((c, w)) if now - w < chrono::Duration::minutes(SEND_WINDOW_MINUTES) => (c + 1, w),
-        _ => (1, now),
-    };
-    if count > MAX_SENDS_PER_WINDOW {
-        let wait = (window_start + chrono::Duration::minutes(SEND_WINDOW_MINUTES) - now).num_seconds().max(1) as u64;
-        return Err(AppError::too_many("otp_limit", "Too many codes sent. Wait a few minutes and try again.", Some(wait)));
-    }
     let code = state.otp.make_code();
     let code_hash = state.crypto.hash_code(&ph, &code);
-    sqlx::query(
-        "INSERT INTO otp_codes (phone_hash, code_hash, expires_at, attempts, sent_count, window_start)
-         VALUES ($1, $2, $3, 0, $4, $5)
-         ON CONFLICT (phone_hash) DO UPDATE SET code_hash = $2, expires_at = $3, attempts = 0, sent_count = $4, window_start = $5",
-    )
-    .bind(&ph)
-    .bind(&code_hash)
-    .bind(now + chrono::Duration::minutes(CODE_TTL_MINUTES))
-    .bind(count)
-    .bind(window_start)
-    .execute(&state.db)
-    .await?;
+    let expires = Utc::now() + chrono::Duration::minutes(CODE_TTL_MINUTES);
+    let in_window = format!("otp_codes.window_start > now() - interval '{SEND_WINDOW_MINUTES} minutes'");
+    let sql = format!(
+        "INSERT INTO otp_codes (phone_hash, code_hash, expires_at, attempts, sent_count, window_start, sends_today, sends_day)
+         VALUES ($1, $2, $3, 0, 1, now(), 1, CURRENT_DATE)
+         ON CONFLICT (phone_hash) DO UPDATE SET
+             code_hash = $2,
+             expires_at = $3,
+             attempts = CASE WHEN {in_window} THEN otp_codes.attempts ELSE 0 END,
+             sent_count = CASE WHEN {in_window} THEN otp_codes.sent_count + 1 ELSE 1 END,
+             window_start = CASE WHEN {in_window} THEN otp_codes.window_start ELSE now() END,
+             sends_today = CASE WHEN otp_codes.sends_day = CURRENT_DATE THEN otp_codes.sends_today + 1 ELSE 1 END,
+             sends_day = CURRENT_DATE
+         WHERE (NOT ({in_window}) OR otp_codes.sent_count < $4)
+           AND (otp_codes.sends_day <> CURRENT_DATE OR otp_codes.sends_today < $5)
+         RETURNING sent_count"
+    );
+    let sent: Option<(i32,)> = sqlx::query_as(&sql)
+        .bind(&ph)
+        .bind(&code_hash)
+        .bind(expires)
+        .bind(MAX_SENDS_PER_WINDOW)
+        .bind(MAX_SENDS_PER_DAY)
+        .fetch_optional(&state.db)
+        .await?;
+    if sent.is_none() {
+        let row: Option<(chrono::DateTime<Utc>, i32)> =
+            sqlx::query_as("SELECT window_start, sends_today FROM otp_codes WHERE phone_hash = $1")
+                .bind(&ph)
+                .fetch_optional(&state.db)
+                .await?;
+        let wait = match row {
+            Some((_, today)) if today >= MAX_SENDS_PER_DAY => 6 * 3600,
+            Some((w, _)) => (w + chrono::Duration::minutes(SEND_WINDOW_MINUTES) - Utc::now()).num_seconds().max(1) as u64,
+            None => 60,
+        };
+        return Err(otp_limit_error(wait));
+    }
     state.otp.send(&phone, &code).await.map_err(|e| {
         tracing::error!(error = %e, "OTP send failed");
         AppError::internal("We couldn't send the code. Try again.")
@@ -82,40 +107,77 @@ pub async fn send_code(state: &AppState, phone_raw: &str) -> AppResult<String> {
 }
 
 /// Check a code and use it up. Returns the normalised phone and its hash.
+///
+/// Every try is counted before the code is compared, in one statement, so a
+/// burst of parallel guesses gets no more than `MAX_ATTEMPTS` tries in all.
 pub async fn check_code(state: &AppState, phone_raw: &str, code: &str) -> AppResult<(String, Vec<u8>)> {
     let phone = normalize_phone(phone_raw)
         .ok_or_else(|| AppError::bad_request("bad_phone", "Enter a 10-digit Indian mobile number."))?;
     let ph = state.crypto.hash(&phone);
-    let row: Option<(Vec<u8>, chrono::DateTime<Utc>, i32)> =
-        sqlx::query_as("SELECT code_hash, expires_at, attempts FROM otp_codes WHERE phone_hash = $1")
+    let bad = || AppError::bad_request("bad_code", "That code isn't right. Check the SMS and try again.");
+    let counted: Option<(Vec<u8>, chrono::DateTime<Utc>)> = sqlx::query_as(
+        "UPDATE otp_codes SET
+             attempts = attempts + 1,
+             tries_today = CASE WHEN tries_day = CURRENT_DATE THEN tries_today + 1 ELSE 1 END,
+             tries_day = CURRENT_DATE
+         WHERE phone_hash = $1 AND attempts < $2 AND (tries_day <> CURRENT_DATE OR tries_today < $3)
+         RETURNING code_hash, expires_at",
+    )
+    .bind(&ph)
+    .bind(MAX_ATTEMPTS)
+    .bind(MAX_TRIES_PER_DAY)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some((stored, expires)) = counted else {
+        let exists: Option<(i32,)> = sqlx::query_as("SELECT attempts FROM otp_codes WHERE phone_hash = $1")
             .bind(&ph)
             .fetch_optional(&state.db)
             .await?;
-    let bad = || AppError::bad_request("bad_code", "That code isn't right. Check the SMS and try again.");
-    let Some((stored, expires, attempts)) = row else { return Err(bad()) };
-    if attempts >= MAX_ATTEMPTS {
-        return Err(AppError::too_many("otp_attempts", "Too many wrong codes. Ask for a new one.", None));
-    }
+        return match exists {
+            None => Err(bad()),
+            Some(_) => Err(AppError::too_many(
+                "otp_attempts",
+                "Too many wrong codes. Wait a while, then ask for a new one.",
+                Some((SEND_WINDOW_MINUTES * 60) as u64),
+            )),
+        };
+    };
     if expires < Utc::now() {
         return Err(AppError::bad_request("code_expired", "That code has expired. Ask for a new one."));
     }
     let given = state.crypto.hash_code(&ph, code.trim());
     if !ct_eq(&hex::encode(&given), &hex::encode(&stored)) {
-        sqlx::query("UPDATE otp_codes SET attempts = attempts + 1 WHERE phone_hash = $1")
-            .bind(&ph)
-            .execute(&state.db)
-            .await?;
         return Err(bad());
     }
-    // Used once: expire it but keep the send-rate window.
-    sqlx::query("UPDATE otp_codes SET expires_at = now() - interval '1 second' WHERE phone_hash = $1")
-        .bind(&ph)
-        .execute(&state.db)
-        .await?;
+    // Used once: expire it but keep the send-rate window. Only one of several
+    // parallel requests with the right code can win this.
+    let used = sqlx::query(
+        "UPDATE otp_codes SET expires_at = now() - interval '1 second'
+         WHERE phone_hash = $1 AND code_hash = $2 AND expires_at > now()",
+    )
+    .bind(&ph)
+    .bind(&stored)
+    .execute(&state.db)
+    .await?;
+    if used.rows_affected() != 1 {
+        return Err(AppError::bad_request("code_expired", "That code was already used. Ask for a new one."));
+    }
+    // A right code clears the wrong tries for the rest of the window.
+    sqlx::query("UPDATE otp_codes SET attempts = 0 WHERE phone_hash = $1").bind(&ph).execute(&state.db).await?;
     Ok((phone, ph))
 }
 
-pub async fn request_otp(State(state): State<AppState>, Json(req): Json<OtpRequest>) -> AppResult<Json<Value>> {
+/// Per-address limit for sign-in calls, so one machine can't spray many numbers.
+pub fn ip_limit(state: &AppState, what: &str, ip: &str, max: usize, window_secs: u64) -> AppResult<()> {
+    if state.limiter.check(&format!("{what}:{ip}"), max, Duration::from_secs(window_secs)) {
+        Ok(())
+    } else {
+        Err(AppError::too_many("ip_limit", "Too many tries from this network. Wait a while and try again.", Some(window_secs)))
+    }
+}
+
+pub async fn request_otp(State(state): State<AppState>, ClientIp(ip): ClientIp, AppJson(req): AppJson<OtpRequest>) -> AppResult<Json<Value>> {
+    ip_limit(&state, "otp-ip", &ip, 10, 3600)?;
     let phone = normalize_phone(&req.phone)
         .ok_or_else(|| AppError::bad_request("bad_phone", "Enter a 10-digit Indian mobile number."))?;
     if is_banned(&state, Some(&state.crypto.hash(&phone)), None).await? {
@@ -132,7 +194,8 @@ pub struct VerifyRequest {
     pub device_id: String,
 }
 
-pub async fn verify_otp(State(state): State<AppState>, Json(req): Json<VerifyRequest>) -> AppResult<Json<Value>> {
+pub async fn verify_otp(State(state): State<AppState>, ClientIp(ip): ClientIp, AppJson(req): AppJson<VerifyRequest>) -> AppResult<Json<Value>> {
+    ip_limit(&state, "verify-ip", &ip, 30, 3600)?;
     let device = req.device_id.trim();
     if device.is_empty() || device.len() > 128 {
         return Err(AppError::bad_request("bad_device", "Missing device id."));

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -17,6 +18,12 @@ import 'widgets/common.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  final badUrl = AppConfig.checkApiUrl(AppConfig.apiUrl, release: kReleaseMode);
+  if (badUrl != null) {
+    // Refuse to run rather than send sign-in codes and sessions in the clear.
+    runApp(MaterialApp(home: Scaffold(body: Center(child: Text(badUrl)))));
+    return;
+  }
   final client = ApiClient(AppConfig.apiUrl);
   final AdsService ads = AppConfig.adsEnabled ? AdMobAds() : const NoAds();
   final app = AppState(client: client, auth: ServerPhoneAuth(client), session: SessionStore(), ads: ads, billing: PlayBilling());

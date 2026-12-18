@@ -204,11 +204,11 @@ async fn report_keeps_last_20_and_admin_bans(db: PgPool) {
     let (ma, _) = pair(&app, &a, &b).await;
     let messages: Vec<Value> = (0..25).map(|i| json!({ "from": if i % 2 == 0 { "them" } else { "me" }, "text": format!("msg {i}") })).collect();
     let (s, v) = call(&app, "POST", "/v1/reports", Some(&a), Some(json!({
-        "room_id": ma["room_id"], "reported_user_id": b_id, "reason": "harassment", "messages": messages
+        "room_id": ma["room_id"], "reported_user_id": b_id, "reason": "sexual", "messages": messages
     }))).await;
     assert_eq!(s, StatusCode::OK, "{v}");
 
-    // The reported person is paused until a moderator looks.
+    // A sexual-content report pauses the reported person until a moderator looks.
     let (s, v) = call(&app, "POST", "/v1/match/join", Some(&b), Some(json!({}))).await;
     assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
     assert_eq!(v["error"], "paused");
@@ -238,7 +238,7 @@ async fn report_keeps_last_20_and_admin_bans(db: PgPool) {
     assert_eq!(s, StatusCode::FORBIDDEN);
 
     let (_, st) = call(&app, "GET", "/v1/admin/stats", Some(ADMIN), None).await;
-    assert_eq!(st["active_bans"].as_i64().unwrap() >= 2, true, "{st}");
+    assert!(st["active_bans"].as_i64().unwrap() >= 2, "{st}");
 }
 
 #[sqlx::test(migrations = "./migrations")]

@@ -77,4 +77,14 @@ class ContentFilter {
         FilterResult.handle => "Social handles can't be shared here. Add them as a friend on Tapri instead.",
         FilterResult.abuse => 'That message breaks the rules. Keep it kind.',
       };
+
+  /// Shown in place of a received message that broke the filter. A modified
+  /// app on the other side can skip the send-side check, so we check again.
+  static String hiddenNote(FilterResult r) => switch (r) {
+        FilterResult.ok => '',
+        FilterResult.phoneNumber => 'Message hidden: it had a phone number.',
+        FilterResult.link => 'Message hidden: it had a link.',
+        FilterResult.handle => 'Message hidden: it had a social handle.',
+        FilterResult.abuse => 'Message hidden: it broke the rules. You can report this chat.',
+      };
 }

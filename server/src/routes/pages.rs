@@ -5,7 +5,8 @@ use axum::extract::{Form, State};
 use axum::response::Html;
 use serde::Deserialize;
 
-use crate::routes::auth::{check_code, send_code};
+use crate::client_ip::ClientIp;
+use crate::routes::auth::{check_code, ip_limit, send_code};
 use crate::routes::me::delete_account;
 use crate::routes::safety::{file_grievance, GrievanceRequest};
 use crate::state::AppState;
@@ -64,8 +65,12 @@ pub struct DeleteForm {
     pub step: String,
 }
 
-pub async fn delete_submit(State(state): State<AppState>, Form(f): Form<DeleteForm>) -> Html<String> {
+pub async fn delete_submit(State(state): State<AppState>, ClientIp(ip): ClientIp, Form(f): Form<DeleteForm>) -> Html<String> {
     let err = |m: &str| format!(r#"<p class="err">{}</p>"#, esc(m));
+    let (what, max) = if f.step == "send" { ("web-delete-send", 5) } else { ("web-delete-check", 20) };
+    if let Err(e) = ip_limit(&state, what, &ip, max, 3600) {
+        return page("Delete account", &delete_form(&err(&e.message), &f.phone, f.step != "send"));
+    }
     if f.step == "send" {
         return match send_code(&state, &f.phone).await {
             Ok(_) => page("Delete account", &delete_form(r#"<p class="ok">We sent a code if this number has an account.</p>"#, &f.phone, true)),
@@ -112,8 +117,10 @@ pub async fn grievance_page() -> Html<String> {
     page("Grievance", &grievance_form(""))
 }
 
-pub async fn grievance_submit(State(state): State<AppState>, Form(g): Form<GrievanceRequest>) -> Html<String> {
-    if !state.limiter.check("web-grievance", 60, std::time::Duration::from_secs(60)) {
+pub async fn grievance_submit(State(state): State<AppState>, ClientIp(ip): ClientIp, Form(g): Form<GrievanceRequest>) -> Html<String> {
+    if !state.limiter.check("web-grievance", 60, std::time::Duration::from_secs(60))
+        || ip_limit(&state, "web-grievance-ip", &ip, 5, 3600).is_err()
+    {
         return page("Grievance", &grievance_form(r#"<p class="err">Too many requests. Try again in a minute.</p>"#));
     }
     match file_grievance(&state, None, &g).await {

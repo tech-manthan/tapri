@@ -125,11 +125,19 @@ impl FromRequestParts<AppState> for Admin {
     type Rejection = AppError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
-        let token = bearer(parts).ok_or_else(AppError::unauthorized)?;
-        if ct_eq(token, &state.cfg.admin_token) {
-            Ok(Admin)
-        } else {
-            Err(AppError::unauthorized())
+        let peer = parts.extensions.get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|c| c.0);
+        let ip = crate::client_ip::from_parts(&parts.headers, peer, state.cfg.trust_proxy);
+        let key = format!("admin-fail:{ip}");
+        // Checked before the token, so a locked-out address learns nothing more.
+        if state.limiter.count(&key, std::time::Duration::from_secs(900)) >= 10 {
+            return Err(AppError::too_many("ip_limit", "Too many wrong admin tokens. Wait 15 minutes.", Some(900)));
+        }
+        match bearer(parts) {
+            Some(token) if ct_eq(token, &state.cfg.admin_token) => Ok(Admin),
+            _ => {
+                state.limiter.check(&key, usize::MAX, std::time::Duration::from_secs(900));
+                Err(AppError::unauthorized())
+            }
         }
     }
 }

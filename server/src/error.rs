@@ -56,3 +56,26 @@ impl From<sqlx::Error> for AppError {
 }
 
 pub type AppResult<T> = Result<T, AppError>;
+
+/// `Json` for request bodies, but a body that isn't valid JSON, or is missing
+/// fields, gets our usual JSON error instead of axum's plain-text reply.
+pub struct AppJson<T>(pub T);
+
+impl<S, T> axum::extract::FromRequest<S> for AppJson<T>
+where
+    axum::Json<T>: axum::extract::FromRequest<S, Rejection = axum::extract::rejection::JsonRejection>,
+    S: Send + Sync,
+{
+    type Rejection = AppError;
+
+    async fn from_request(req: axum::extract::Request, state: &S) -> Result<Self, Self::Rejection> {
+        match axum::Json::<T>::from_request(req, state).await {
+            Ok(axum::Json(v)) => Ok(AppJson(v)),
+            Err(rejection) => {
+                // Keep serde's detail out of the reply; it can echo the input back.
+                tracing::debug!(error = %rejection.body_text(), "bad request body");
+                Err(AppError::new(rejection.status(), "bad_body", "The request wasn't in the expected format."))
+            }
+        }
+    }
+}

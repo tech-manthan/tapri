@@ -3,13 +3,14 @@
 use std::time::Duration;
 
 use axum::extract::State;
+use axum::http::StatusCode;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::auth::{flag_subject, ActiveUser, UserRow};
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppJson, AppResult};
 use crate::matching::{JoinOutcome, Ticket};
 use crate::routes::me::load_user;
 use crate::state::AppState;
@@ -157,8 +158,11 @@ fn shared(a: &[String], b: &[String]) -> Vec<String> {
 async fn open_room(state: &AppState, me: &UserRow, other: &UserRow, mode: &str) -> AppResult<(MatchFound, MatchFound)> {
     let room = format!("m_{}", Uuid::new_v4().simple());
     if let Err(e) = state.rooms.create_room(&room, 2).await {
-        // LiveKit also creates rooms on first join, so carry on.
         tracing::warn!(error = %e, "create_room failed");
+        // Production LiveKit runs with auto_create off, so the chat can't start.
+        if state.cfg.is_prod() {
+            return Err(AppError::new(StatusCode::SERVICE_UNAVAILABLE, "rtc_down", "Chat is busy right now. Try again in a minute."));
+        }
     }
     sqlx::query("INSERT INTO match_log (room_id, user_a, user_b, mode) VALUES ($1, $2, $3, $4)")
         .bind(&room)
@@ -174,13 +178,12 @@ async fn open_room(state: &AppState, me: &UserRow, other: &UserRow, mode: &str) 
     } else {
         None
     };
-    let media = mode != "text";
     let make = |viewer: &UserRow, peer: &UserRow| MatchFound {
         status: "matched".into(),
         room_id: room.clone(),
         mode: mode.into(),
         livekit_url: state.cfg.livekit_ws_url.clone(),
-        token: state.minter.join_token(&room, &viewer.id.to_string(), viewer.nickname.as_deref().unwrap_or("Someone"), media),
+        token: state.minter.join_token(&room, &viewer.id.to_string(), viewer.nickname.as_deref().unwrap_or("Someone"), mode),
         peer: peer_of(peer),
         shared_interests: common.clone(),
         icebreaker: icebreaker.clone(),
@@ -191,7 +194,7 @@ async fn open_room(state: &AppState, me: &UserRow, other: &UserRow, mode: &str) 
 pub async fn join(
     State(state): State<AppState>,
     ActiveUser(u): ActiveUser,
-    Json(req): Json<JoinRequest>,
+    AppJson(req): AppJson<JoinRequest>,
 ) -> AppResult<Json<Value>> {
     if u.status == "paused" {
         return Err(AppError::forbidden(
@@ -224,7 +227,7 @@ pub async fn join(
     if let Some((key, label)) = media_flag {
         let view = state.flags.view(&state.db, key, &subject).await?;
         if !(view.on && !view.locked) {
-            return Err(AppError::forbidden("feature_locked", &format!("{label} isn't available for you yet.")));
+            return Err(AppError::forbidden("feature_locked", format!("{label} isn't available for you yet.")));
         }
         // Free users get a few voice or video chats a day; Plus has no limit.
         if let Some(per_day) = view.config.get("free_per_day").and_then(|v| v.as_i64()).filter(|_| !u.is_plus()) {
@@ -239,7 +242,7 @@ pub async fn join(
             if used.0 >= per_day {
                 return Err(AppError::too_many(
                     "daily_limit",
-                    &format!("You've had today's free {} chats. Go Plus for more, or come back tomorrow.", mode),
+                    format!("You've had today's free {} chats. Go Plus for more, or come back tomorrow.", mode),
                     None,
                 ));
             }
@@ -327,7 +330,7 @@ fn left() -> String {
 pub async fn leave(
     State(state): State<AppState>,
     ActiveUser(u): ActiveUser,
-    Json(req): Json<LeaveRequest>,
+    AppJson(req): AppJson<LeaveRequest>,
 ) -> AppResult<Json<Value>> {
     let row: Option<(Uuid, Uuid, Option<chrono::DateTime<chrono::Utc>>)> =
         sqlx::query_as("SELECT user_a, user_b, ended_at FROM match_log WHERE room_id = $1")
@@ -339,31 +342,67 @@ pub async fn leave(
         return Err(AppError::not_found("No such chat."));
     }
     let peer = if u.id == a { b } else { a };
-    let counts_as_skip = matches!(req.reason.as_str(), "skip" | "next");
     if ended.is_none() {
-        sqlx::query("UPDATE match_log SET ended_at = now(), ended_by = $2, end_reason = $3 WHERE room_id = $1")
+        // Who ends a live chat first uses up a skip, whatever the button says.
+        // The app's own reason is only believed where we can check it.
+        let (ended_by, charged) = match req.reason.as_str() {
+            // "They left first": true only if LiveKit no longer has them.
+            "peer_left" | "disconnected" => match state.rooms.participants(&req.room_id).await {
+                Ok(people) if people.contains(&peer.to_string()) => (u.id, Some(u.id)),
+                // They really left; it was their skip.
+                Ok(_) => (peer, Some(peer)),
+                Err(e) => {
+                    tracing::warn!(error = %e, "participants check failed");
+                    (peer, None)
+                }
+            },
+            // Leaving right after reporting or blocking them is free, within limits.
+            "report" if recently(&state, "SELECT count(*) FROM reports WHERE reporter = $1 AND reported = $2 AND created_at > now() - interval '1 hour'", u.id, peer).await? => (u.id, None),
+            "block" if recently(&state, "SELECT count(*) FROM blocks WHERE blocker = $1 AND blocked = $2 AND created_at > now() - interval '1 hour'", u.id, peer).await?
+                && !recently_many(&state, u.id).await? => (u.id, None),
+            _ => (u.id, Some(u.id)),
+        };
+        // Only one call can end the chat, so two at once can't both be free.
+        let done = sqlx::query("UPDATE match_log SET ended_at = now(), ended_by = $2, end_reason = $3 WHERE room_id = $1 AND ended_at IS NULL")
             .bind(&req.room_id)
-            .bind(u.id)
+            .bind(ended_by)
             .bind(&req.reason)
             .execute(&state.db)
             .await?;
-        if counts_as_skip && !u.is_plus() {
-            add_usage(&state, u.id, 1, 0).await?;
-        }
-        if counts_as_skip {
-            state.cooldowns.start(u.id, Duration::from_secs(state.cfg.skip_cooldown_secs));
-        }
-        state.matcher.remember_pair(u.id, peer);
-        let rooms = state.rooms.clone();
-        let room = req.room_id.clone();
-        tokio::spawn(async move {
-            if let Err(e) = rooms.delete_room(&room).await {
-                tracing::warn!(error = %e, "delete_room failed");
+        if done.rows_affected() == 1 {
+            if let Some(who) = charged {
+                let leaver = load_user(&state, who).await?;
+                if !leaver.is_plus() {
+                    add_usage(&state, who, 1, 0).await?;
+                }
+                state.cooldowns.start(who, Duration::from_secs(state.cfg.skip_cooldown_secs));
             }
-        });
+            state.matcher.remember_pair(u.id, peer);
+            let rooms = state.rooms.clone();
+            let room = req.room_id.clone();
+            tokio::spawn(async move {
+                if let Err(e) = rooms.delete_room(&room).await {
+                    tracing::warn!(error = %e, "delete_room failed");
+                }
+            });
+        }
     }
     let me = load_user(&state, u.id).await?;
     Ok(Json(json!({ "ended": true, "skips_left": skips_left(&state, &me).await? })))
+}
+
+async fn recently(state: &AppState, sql: &str, me: Uuid, other: Uuid) -> AppResult<bool> {
+    let n: (i64,) = sqlx::query_as(sql).bind(me).bind(other).fetch_one(&state.db).await?;
+    Ok(n.0 > 0)
+}
+
+/// Blocking ten people in a day stops being a free way out of chats.
+async fn recently_many(state: &AppState, me: Uuid) -> AppResult<bool> {
+    let n: (i64,) = sqlx::query_as("SELECT count(*) FROM blocks WHERE blocker = $1 AND created_at > now() - interval '24 hours'")
+        .bind(me)
+        .fetch_one(&state.db)
+        .await?;
+    Ok(n.0 > 10)
 }
 
 #[cfg(test)]

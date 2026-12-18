@@ -5,6 +5,7 @@
 pub mod auth;
 pub mod billing;
 pub mod buddy;
+pub mod client_ip;
 pub mod config;
 pub mod crypto;
 pub mod error;
@@ -13,6 +14,7 @@ pub mod livekit;
 pub mod matching;
 pub mod otp;
 pub mod routes;
+pub mod ssv;
 pub mod state;
 pub mod validate;
 
@@ -22,6 +24,7 @@ use axum::http::{header, HeaderValue, Method};
 use axum::Router;
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::limit::RequestBodyLimitLayer;
+use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
 
@@ -42,6 +45,18 @@ pub fn build_app(state: AppState) -> Router {
     routes::router()
         .nest_service("/admin", ServeDir::new(format!("{static_dir}/admin")).append_index_html_on_directories(true))
         .layer(RequestBodyLimitLayer::new(256 * 1024))
+        // Browser hardening for the web pages and the admin dashboard; harmless
+        // for the app's JSON calls.
+        .layer(SetResponseHeaderLayer::overriding(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")))
+        .layer(SetResponseHeaderLayer::overriding(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY")))
+        .layer(SetResponseHeaderLayer::overriding(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer")))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(
+                "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            ),
+        ))
+        .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state)

@@ -69,7 +69,14 @@ class ChatController extends ChangeNotifier {
         if (!_seen.add('p$id')) return;
         peerTyping = false;
         _typingTimer?.cancel();
-        _add(ChatMessage(id: id, mine: false, text: text, at: at));
+        // Check what arrives too: a modified app can skip the send-side filter.
+        final verdict = filter.check(text);
+        _add(ChatMessage(
+            id: id,
+            mine: false,
+            text: text,
+            at: at,
+            hiddenNote: verdict == FilterResult.ok ? null : ContentFilter.hiddenNote(verdict)));
       case PeerTyping():
         peerTyping = true;
         _typingTimer?.cancel();

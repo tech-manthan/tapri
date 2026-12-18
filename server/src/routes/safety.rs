@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::auth::{ActiveUser, AuthUser};
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppJson, AppResult};
 use crate::state::AppState;
 use crate::validate::check_text;
 
@@ -18,6 +18,12 @@ pub const REPORT_REASONS: &[&str] = &[
 
 /// IT Rules: nudity, sexual content and impersonation within 24 hours; we use 24h for
 /// anything about minors or self-harm too, and 72 hours for the rest.
+/// Reasons serious enough that one report pauses the other person at once.
+/// For anything else, a pause needs reports from two different people.
+pub const PAUSE_NOW_REASONS: &[&str] = &["nudity", "sexual", "under_18"];
+/// Most reports one person can file in 24 hours.
+pub const MAX_REPORTS_PER_DAY: i64 = 10;
+
 pub fn due_hours(reason: &str) -> i64 {
     match reason {
         "nudity" | "sexual" | "impersonation" | "under_18" | "self_harm" | "violence" => 24,
@@ -53,7 +59,7 @@ fn yes() -> bool {
 pub async fn create_report(
     State(state): State<AppState>,
     AuthUser(u): AuthUser,
-    Json(req): Json<ReportRequest>,
+    AppJson(req): AppJson<ReportRequest>,
 ) -> AppResult<Json<Value>> {
     if !REPORT_REASONS.contains(&req.reason.as_str()) {
         return Err(AppError::bad_request("bad_reason", "Pick a reason."));
@@ -78,6 +84,13 @@ pub async fn create_report(
         .await?;
     if matched.0 == 0 && friends.0 == 0 {
         return Err(AppError::not_found("We couldn't find that chat."));
+    }
+    let filed: (i64,) = sqlx::query_as("SELECT count(*) FROM reports WHERE reporter = $1 AND created_at > now() - interval '24 hours'")
+        .bind(u.id)
+        .fetch_one(&state.db)
+        .await?;
+    if filed.0 >= MAX_REPORTS_PER_DAY {
+        return Err(AppError::too_many("report_limit", "You've sent a lot of reports today. Our team is looking at them.", None));
     }
     let dup: (i64,) = sqlx::query_as(
         "SELECT count(*) FROM reports WHERE reporter = $1 AND reported = $2 AND created_at > now() - interval '1 hour'",
@@ -123,12 +136,34 @@ pub async fn create_report(
         .bind(Utc::now() + Duration::hours(due_hours(&req.reason)))
         .execute(&state.db)
         .await?;
-        // Plan: a reported user is paused from matching at once until a moderator reviews.
-        sqlx::query("UPDATE users SET status = 'paused' WHERE id = $1 AND status = 'active'")
-            .bind(req.reported_user_id)
-            .execute(&state.db)
-            .await?;
-        state.matcher.cancel(req.reported_user_id);
+        // One report alone could be a grudge, so it pauses the other person only
+        // for the most serious reasons, or once two different people report them
+        // within a day. A paused or banned reporter can't pause anyone.
+        let reporters: (i64,) = sqlx::query_as(
+            "SELECT count(DISTINCT reporter) FROM reports WHERE reported = $1 AND status = 'open' AND created_at > now() - interval '24 hours'",
+        )
+        .bind(req.reported_user_id)
+        .fetch_one(&state.db)
+        .await?;
+        if u.status == "active" && (PAUSE_NOW_REASONS.contains(&req.reason.as_str()) || reporters.0 >= 2) {
+            sqlx::query("UPDATE users SET status = 'paused' WHERE id = $1 AND status = 'active'")
+                .bind(req.reported_user_id)
+                .execute(&state.db)
+                .await?;
+            state.matcher.cancel(req.reported_user_id);
+        }
+    }
+    // Reporting ends the chat there and then, so the person reported can't
+    // charge the reporter a skip by saying the reporter left first.
+    if let Some(room) = &req.room_id {
+        sqlx::query(
+            "UPDATE match_log SET ended_at = now(), ended_by = $2, end_reason = 'report'
+             WHERE room_id = $1 AND ended_at IS NULL AND (user_a = $2 OR user_b = $2)",
+        )
+        .bind(room)
+        .bind(u.id)
+        .execute(&state.db)
+        .await?;
     }
     if req.also_block {
         block(&state, u.id, req.reported_user_id).await?;
@@ -160,7 +195,7 @@ pub struct BlockRequest {
 pub async fn create_block(
     State(state): State<AppState>,
     ActiveUser(u): ActiveUser,
-    Json(req): Json<BlockRequest>,
+    AppJson(req): AppJson<BlockRequest>,
 ) -> AppResult<Json<Value>> {
     if req.user_id == u.id {
         return Err(AppError::bad_request("self_block", "You can't block yourself."));
@@ -227,8 +262,11 @@ pub async fn file_grievance(state: &AppState, user: Option<Uuid>, req: &Grievanc
 pub async fn create_grievance(
     State(state): State<AppState>,
     AuthUser(u): AuthUser,
-    Json(req): Json<GrievanceRequest>,
+    AppJson(req): AppJson<GrievanceRequest>,
 ) -> AppResult<Json<Value>> {
+    if !state.limiter.check(&format!("grievance:{}", u.id), 5, std::time::Duration::from_secs(3600)) {
+        return Err(AppError::too_many("grievance_limit", "You've sent several already. We'll reply to those first.", Some(3600)));
+    }
     let id = file_grievance(&state, Some(u.id), &req).await?;
     Ok(Json(json!({ "id": id, "acknowledge_within_hours": 24, "resolve_within_days": 15 })))
 }

@@ -16,6 +16,7 @@ class FakeServer {
   Map<String, dynamic>? lastReport;
   Map<String, dynamic>? lastPurchase;
   final calls = <String>[];
+  final leaveReasons = <String>[];
   final flags = <String, Map<String, dynamic>>{
     'banner_ads': {'on': true, 'locked': false, 'tier': 'free', 'config': {}},
     'report_attach_messages': {'on': true, 'locked': false, 'tier': 'free', 'config': {}},
@@ -91,6 +92,7 @@ class FakeServer {
           'shared_interests': ['Music'],
         });
       case 'POST /match/leave':
+        leaveReasons.add('${body['reason']}');
         if (body['reason'] == 'skip') skipsLeft--;
         return _json({'ended': true, 'skips_left': skipsLeft});
       case 'POST /match/cancel':

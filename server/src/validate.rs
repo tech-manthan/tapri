@@ -72,7 +72,8 @@ fn squash(text: &str) -> String {
 }
 
 pub fn check_text(text: &str) -> Result<(), FilterHit> {
-    let digits = text.chars().filter(|c| c.is_ascii_digit()).count();
+    // Any script's digits count: "९८७६५४३२१०" is a phone number too.
+    let digits = text.chars().filter(|c| c.is_numeric()).count();
     if digits >= 8 {
         return Err(FilterHit::PhoneNumber);
     }
@@ -109,7 +110,35 @@ pub fn valid_nickname(nick: &str) -> Result<String, &'static str> {
     if check_text(n).is_err() {
         return Err("Pick a different nickname.");
     }
+    let flat: String = squash(n).chars().filter(|c| c.is_alphanumeric()).collect();
+    if RESERVED.iter().any(|r| flat.contains(r)) {
+        return Err("That name is kept for the Tapri team. Pick another.");
+    }
     Ok(n.to_string())
+}
+
+/// Names a stranger could use to pass as staff or as the AI buddy.
+const RESERVED: &[&str] = &["tapri", "admin", "support", "moderator", "official", "staff", "helpdesk", "buddy"];
+
+/// A free-text place name: letters (any script), spaces and a little punctuation,
+/// and nothing the contact filter catches.
+pub fn valid_region(region: &str) -> Result<Option<String>, &'static str> {
+    let r = region.trim();
+    if r.is_empty() {
+        return Ok(None);
+    }
+    if r.chars().count() > 40 {
+        return Err("Keep the place name under 40 characters.");
+    }
+    // Indian scripts need their vowel signs and viramas, which aren't "alphabetic".
+    let indic_mark = |c: char| ('\u{0900}'..='\u{0DFF}').contains(&c) && !c.is_numeric();
+    if !r.chars().all(|c| c.is_alphabetic() || indic_mark(c) || c == ' ' || c == ',' || c == '-' || c == '.' || c == '\'') {
+        return Err("Use only letters for your city or state.");
+    }
+    if check_text(r).is_err() {
+        return Err("Pick a different place name.");
+    }
+    Ok(Some(r.to_string()))
 }
 
 pub fn clean_tags(items: &[String], max: usize, max_len: usize) -> Vec<String> {
@@ -169,6 +198,22 @@ mod tests {
         assert!(valid_nickname("ab").is_err());
         assert!(valid_nickname("sexy_girl").is_err());
         assert!(valid_nickname("call9876543210").is_err());
+        // Devanagari digits are still a phone number.
+        assert!(valid_nickname("call ९८७६५४३२१०").is_err());
+        // Passing as staff or as the AI buddy.
+        assert!(valid_nickname("Tapri Support").is_err());
+        assert!(valid_nickname("ADM1N").is_err());
+        assert!(valid_nickname("Tapri Buddy").is_err());
+        assert!(valid_nickname("Riya").is_ok());
+    }
+
+    #[test]
+    fn regions() {
+        assert_eq!(valid_region(" Pune, Maharashtra ").unwrap().as_deref(), Some("Pune, Maharashtra"));
+        assert_eq!(valid_region("").unwrap(), None);
+        assert_eq!(valid_region("दिल्ली").unwrap().as_deref(), Some("दिल्ली"));
+        assert!(valid_region("insta riya.k 98765 43210").is_err());
+        assert!(valid_region("www.example.com").is_err());
     }
 
     #[test]

@@ -40,6 +40,15 @@ pub struct Config {
     pub rules_version: i32,
     /// Allowed CORS origin for the admin dashboard when served elsewhere ("*" in dev).
     pub cors_origin: String,
+    /// Read the client address from the last X-Forwarded-For entry. Set this only
+    /// when the server sits behind a proxy you run (Caddy in deploy/), which
+    /// appends the address it saw; otherwise anyone could pick their own address.
+    pub trust_proxy: bool,
+    /// Most OTP SMS the whole server sends per minute (protects the SMS bill).
+    pub otp_global_per_min: usize,
+    /// When true, rewarded skips are only granted by AdMob's server-side
+    /// verification callback, never by the app's own claim.
+    pub rewarded_ssv_required: bool,
 }
 
 pub const PLACEHOLDER: &str = "CHANGE_ME";
@@ -74,7 +83,11 @@ impl Config {
             max_accounts_per_device: var("MAX_ACCOUNTS_PER_DEVICE", "3").parse().unwrap_or(3),
             rules_version: var("RULES_VERSION", "1").parse().unwrap_or(1),
             cors_origin: var("CORS_ORIGIN", "*"),
+            trust_proxy: var("TRUST_PROXY", "false") == "true",
+            otp_global_per_min: var("OTP_GLOBAL_PER_MIN", "300").parse().unwrap_or(300),
+            rewarded_ssv_required: var("REWARDED_SSV_REQUIRED", "false") == "true",
         };
+        cfg.check_modes();
         if cfg.is_prod() {
             cfg.assert_prod_ready();
         }
@@ -83,6 +96,22 @@ impl Config {
 
     pub fn is_prod(&self) -> bool {
         self.env == "prod"
+    }
+
+    /// A typo like APP_ENV=production must not quietly run in dev mode, where
+    /// every sign-in code is the fixed dev code.
+    pub fn check_modes(&self) {
+        if !["dev", "test", "prod"].contains(&self.env.as_str()) {
+            panic!("APP_ENV must be dev, test or prod (got {:?})", self.env);
+        }
+        if !["dev", "msg91"].contains(&self.otp_provider.as_str()) {
+            panic!("OTP_PROVIDER must be dev or msg91 (got {:?})", self.otp_provider);
+        }
+    }
+
+    /// Test-only shortcuts (fake purchase tokens and the like) work only here.
+    pub fn allows_dev_shortcuts(&self) -> bool {
+        self.env == "dev" || self.env == "test"
     }
 
     /// Refuse to run in production with placeholder secrets or the dev OTP code.
@@ -107,6 +136,12 @@ impl Config {
         if self.otp_provider == "dev" {
             panic!("OTP_PROVIDER=dev is not allowed when APP_ENV=prod");
         }
+        if self.msg91_auth_key.is_empty() || self.msg91_template_id.is_empty() {
+            panic!("MSG91_AUTH_KEY and MSG91_TEMPLATE_ID must be set when APP_ENV=prod");
+        }
+        if self.livekit_api_key == "devkey" {
+            panic!("LIVEKIT_API_KEY must be set to your own key when APP_ENV=prod");
+        }
     }
 
     /// Settings used by tests.
@@ -119,6 +154,44 @@ impl Config {
         c.admin_token = "test-admin-token".into();
         c.skip_cooldown_secs = 0;
         c.free_skips_per_day = 20;
+        c.trust_proxy = true;
+        c.otp_global_per_min = 2000;
+        c.rewarded_ssv_required = false;
         c
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[should_panic(expected = "APP_ENV must be")]
+    fn a_misspelt_app_env_refuses_to_start() {
+        let mut c = Config::for_tests("x");
+        c.env = "production".into();
+        c.check_modes();
+    }
+
+    #[test]
+    #[should_panic(expected = "MSG91_AUTH_KEY")]
+    fn prod_needs_the_sms_keys() {
+        let mut c = Config::for_tests("x");
+        c.env = "prod".into();
+        c.jwt_secret = "a".repeat(32);
+        c.phone_pepper = "b".repeat(32);
+        c.admin_token = "c".repeat(32);
+        c.livekit_api_secret = "d".repeat(32);
+        c.data_key_hex = "ab".repeat(32);
+        c.otp_provider = "msg91".into();
+        c.assert_prod_ready();
+    }
+
+    #[test]
+    fn dev_shortcuts_only_in_dev_and_tests() {
+        let mut c = Config::for_tests("x");
+        assert!(c.allows_dev_shortcuts());
+        c.env = "prod".into();
+        assert!(!c.allows_dev_shortcuts());
     }
 }

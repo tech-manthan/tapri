@@ -134,8 +134,9 @@ class _ChatScreenState extends State<ChatScreen> {
     try {
       await app.api.block(widget.match.peer.id);
       _leaving = true;
-      await chat.leave('left');
-      await _closeOnServer('left');
+      // 'block' is free on the server only because the block was just saved.
+      await chat.leave('block');
+      await _closeOnServer('block');
       nav.pop();
     } on ApiException catch (e) {
       if (mounted) showSnack(context, e.message);
@@ -393,7 +394,11 @@ class _Bubble extends StatelessWidget {
               ? const BorderRadius.only(topLeft: r, topRight: r, bottomLeft: r, bottomRight: s)
               : const BorderRadius.only(topLeft: r, topRight: r, bottomLeft: s, bottomRight: r),
         ),
-        child: Text(m.text, style: TextStyle(color: m.mine ? Colors.white : c.ink, fontSize: 15)),
+        child: Text(m.shown,
+            style: TextStyle(
+                color: m.mine ? Colors.white : (m.isHidden ? c.text2 : c.ink),
+                fontSize: 15,
+                fontStyle: m.isHidden ? FontStyle.italic : FontStyle.normal)),
       ),
     );
   }

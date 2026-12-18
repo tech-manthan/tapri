@@ -1,0 +1,11 @@
+# cargo audit settings. See docs/security/report.md, "Dependencies".
+[advisories]
+ignore = [
+  # libsqlite3-sys and rsa are listed in Cargo.lock only because sqlx's macro
+  # crate names its SQLite and MySQL drivers as optional. Tapri builds the
+  # Postgres driver alone, so neither crate is compiled
+  # (`cargo tree -i libsqlite3-sys --target all` prints nothing).
+  # Remove these lines if the SQLite or MySQL features are ever turned on.
+  "RUSTSEC-2026-0459",
+  "RUSTSEC-2023-0071",
+]

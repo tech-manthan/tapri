@@ -261,10 +261,21 @@ pub struct RateLimiter {
 }
 
 impl RateLimiter {
+    /// Hits for `key` inside `window`, without adding one.
+    pub fn count(&self, key: &str, window: Duration) -> usize {
+        let now = Instant::now();
+        let hits = self.hits.lock().unwrap();
+        hits.get(key).map(|q| q.iter().filter(|t| now.duration_since(**t) <= window).count()).unwrap_or(0)
+    }
+
     /// Allow at most `max` hits per `window` for `key`.
     pub fn check(&self, key: &str, max: usize, window: Duration) -> bool {
         let now = Instant::now();
         let mut hits = self.hits.lock().unwrap();
+        if hits.len() > 50_000 {
+            // Per-address keys would otherwise grow without end.
+            hits.retain(|_, q| q.back().map(|t| now.duration_since(*t) < Duration::from_secs(86_400)).unwrap_or(false));
+        }
         let q = hits.entry(key.to_string()).or_default();
         while q.front().map(|t| now.duration_since(*t) > window).unwrap_or(false) {
             q.pop_front();

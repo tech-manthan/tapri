@@ -190,7 +190,10 @@ impl GooglePlayVerifier {
 /// Purchase tokens are opaque; keep them to URL-safe characters before they go
 /// into a path.
 fn safe_segment(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 512 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    !s.is_empty()
+        && s.len() <= 512
+        && !s.contains("..")
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
 }
 
 #[async_trait]
@@ -258,6 +261,8 @@ mod tests {
         assert!(safe_segment("abc.DEF-123_x"));
         assert!(!safe_segment("../../x"));
         assert!(!safe_segment("a/b"));
+        assert!(!safe_segment(".."));
+        assert!(!safe_segment("abc..def"));
         assert!(!safe_segment("a?b"));
         assert!(!safe_segment(""));
     }

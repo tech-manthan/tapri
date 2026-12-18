@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::auth::Admin;
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppJson, AppResult};
 use crate::flags::Flag;
 use crate::state::AppState;
 
@@ -38,7 +38,7 @@ pub async fn update_flag(
     State(state): State<AppState>,
     _: Admin,
     Path(key): Path<String>,
-    Json(p): Json<FlagPatch>,
+    AppJson(p): AppJson<FlagPatch>,
 ) -> AppResult<Json<Value>> {
     if let Some(t) = &p.tier {
         if !["free", "plus", "coins", "internal"].contains(&t.as_str()) {
@@ -183,7 +183,7 @@ pub async fn resolve_report(
     State(state): State<AppState>,
     _: Admin,
     Path(id): Path<Uuid>,
-    Json(r): Json<Resolve>,
+    AppJson(r): AppJson<Resolve>,
 ) -> AppResult<Json<Value>> {
     let rep: Option<(Uuid, String, String)> = sqlx::query_as("SELECT reported, reason, status FROM reports WHERE id = $1")
         .bind(id)
@@ -276,7 +276,7 @@ pub async fn update_grievance(
     State(state): State<AppState>,
     _: Admin,
     Path(id): Path<Uuid>,
-    Json(g): Json<GrievanceUpdate>,
+    AppJson(g): AppJson<GrievanceUpdate>,
 ) -> AppResult<Json<Value>> {
     let q = match g.status.as_str() {
         "acknowledged" => "UPDATE grievances SET status = 'acknowledged', acknowledged_at = now() WHERE id = $1",

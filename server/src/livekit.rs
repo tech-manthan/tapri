@@ -25,6 +25,13 @@ pub struct VideoGrant {
     pub can_publish_data: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub can_subscribe: Option<bool>,
+    /// Which kinds of track the holder may publish ("microphone", "camera").
+    /// Without this, `can_publish` allows every source, screen sharing included.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_publish_sources: Option<Vec<String>>,
+    /// Stops a phone from rewriting its own name or metadata mid-chat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_update_own_metadata: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -66,18 +73,26 @@ impl TokenMinter {
             .expect("token signing")
     }
 
-    /// Token for one user to join one chat room. `media` allows audio/video tracks
-    /// (voice and video calls); text chat only gets data packets.
-    pub fn join_token(&self, room: &str, identity: &str, display_name: &str, media: bool) -> String {
+    /// Token for one user to join one chat room. Text chat gets data packets
+    /// only; voice adds the microphone, video the microphone and camera. Nothing
+    /// else (no screen sharing, no renaming yourself).
+    pub fn join_token(&self, room: &str, identity: &str, display_name: &str, mode: &str) -> String {
+        let sources: Vec<String> = match mode {
+            "voice" => vec!["microphone".into()],
+            "video" => vec!["microphone".into(), "camera".into()],
+            _ => vec![],
+        };
         self.sign(
             identity,
             Some(display_name.into()),
             VideoGrant {
                 room: Some(room.into()),
                 room_join: true,
-                can_publish: Some(media),
+                can_publish: Some(!sources.is_empty()),
                 can_publish_data: Some(true),
                 can_subscribe: Some(true),
+                can_publish_sources: if sources.is_empty() { None } else { Some(sources) },
+                can_update_own_metadata: Some(false),
                 ..Default::default()
             },
             // The token only has to be valid when the phone joins.
@@ -104,6 +119,8 @@ impl TokenMinter {
 pub trait RoomService: Send + Sync {
     async fn create_room(&self, name: &str, max_participants: u32) -> Result<(), String>;
     async fn delete_room(&self, name: &str) -> Result<(), String>;
+    /// Identities of the people in a room right now.
+    async fn participants(&self, name: &str) -> Result<Vec<String>, String>;
 }
 
 /// Talks to a LiveKit server's Twirp room service.
@@ -115,6 +132,10 @@ pub struct HttpRoomService {
 
 impl HttpRoomService {
     async fn call(&self, method: &str, room: &str, body: serde_json::Value) -> Result<(), String> {
+        self.call_json(method, room, body).await.map(|_| ())
+    }
+
+    async fn call_json(&self, method: &str, room: &str, body: serde_json::Value) -> Result<serde_json::Value, String> {
         let url = format!("{}/twirp/livekit.RoomService/{method}", self.base_url.trim_end_matches('/'));
         let res = self
             .client
@@ -124,8 +145,10 @@ impl HttpRoomService {
             .send()
             .await
             .map_err(|e| e.to_string())?;
-        if res.status().is_success() || res.status().as_u16() == 404 {
-            Ok(())
+        if res.status().as_u16() == 404 {
+            Ok(serde_json::Value::Null)
+        } else if res.status().is_success() {
+            res.json().await.map_err(|e| e.to_string())
         } else {
             Err(format!("LiveKit {method} returned {}", res.status()))
         }
@@ -145,12 +168,21 @@ impl RoomService for HttpRoomService {
     async fn delete_room(&self, name: &str) -> Result<(), String> {
         self.call("DeleteRoom", name, json!({ "room": name })).await
     }
+    async fn participants(&self, name: &str) -> Result<Vec<String>, String> {
+        let v = self.call_json("ListParticipants", name, json!({ "room": name })).await?;
+        Ok(v["participants"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|p| p["identity"].as_str().map(String::from)).collect())
+            .unwrap_or_default())
+    }
 }
 
-/// Used in tests: records calls and does nothing.
+/// Used in tests: records calls and does nothing. `present` is who
+/// `participants` reports as still in every room (nobody by default).
 #[derive(Default)]
 pub struct FakeRoomService {
     pub calls: std::sync::Mutex<Vec<String>>,
+    pub present: std::sync::Mutex<Vec<String>>,
 }
 
 #[async_trait]
@@ -163,6 +195,9 @@ impl RoomService for FakeRoomService {
         self.calls.lock().unwrap().push(format!("delete:{name}"));
         Ok(())
     }
+    async fn participants(&self, _name: &str) -> Result<Vec<String>, String> {
+        Ok(self.present.lock().unwrap().clone())
+    }
 }
 
 #[cfg(test)]
@@ -173,7 +208,7 @@ mod tests {
     #[test]
     fn join_token_grants_one_room_data_only() {
         let m = TokenMinter::new("key", "a-very-long-secret-for-testing-tokens");
-        let t = m.join_token("m_room1", "user-1", "ChaiCoder", false);
+        let t = m.join_token("m_room1", "user-1", "ChaiCoder", "text");
         let mut v = Validation::default();
         v.set_issuer(&["key"]);
         let data = decode::<Claims>(&t, &DecodingKey::from_secret(b"a-very-long-secret-for-testing-tokens"), &v).unwrap();
@@ -184,6 +219,22 @@ mod tests {
         assert_eq!(data.claims.video.can_publish_data, Some(true));
         assert!(!data.claims.video.room_admin);
         assert!(data.claims.exp - data.claims.nbf <= 5 * 60 + 5);
+        assert_eq!(data.claims.video.can_publish_sources, None);
+        assert_eq!(data.claims.video.can_update_own_metadata, Some(false));
+    }
+
+    #[test]
+    fn voice_and_video_tokens_only_allow_their_own_tracks() {
+        let m = TokenMinter::new("key", "a-very-long-secret-for-testing-tokens");
+        let mut v = Validation::default();
+        v.set_issuer(&["key"]);
+        let key = DecodingKey::from_secret(b"a-very-long-secret-for-testing-tokens");
+        let voice = decode::<Claims>(&m.join_token("r", "u", "n", "voice"), &key, &v).unwrap().claims.video;
+        assert_eq!(voice.can_publish, Some(true));
+        assert_eq!(voice.can_publish_sources, Some(vec!["microphone".to_string()]));
+        let video = decode::<Claims>(&m.join_token("r", "u", "n", "video"), &key, &v).unwrap().claims.video;
+        assert_eq!(video.can_publish_sources, Some(vec!["microphone".to_string(), "camera".to_string()]));
+        assert!(!video.room_create && !video.room_admin);
     }
 
     #[test]

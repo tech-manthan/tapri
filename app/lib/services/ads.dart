@@ -15,7 +15,10 @@ abstract class AdsService {
   Widget banner();
 
   /// Shows a rewarded ad. Completes true only if the person watched it through.
-  Future<bool> showRewarded();
+  /// [userTag] goes to AdMob's server-side verification callback, so the
+  /// server can grant the reward from Google's signed callback instead of
+  /// trusting the app.
+  Future<bool> showRewarded({String? userTag});
 }
 
 class NoAds implements AdsService {
@@ -25,7 +28,7 @@ class NoAds implements AdsService {
   @override
   Widget banner() => const SizedBox.shrink();
   @override
-  Future<bool> showRewarded() async => false;
+  Future<bool> showRewarded({String? userTag}) async => false;
 }
 
 class AdMobAds implements AdsService {
@@ -50,7 +53,7 @@ class AdMobAds implements AdsService {
   Widget banner() => _ready ? const _Banner() : const SizedBox.shrink();
 
   @override
-  Future<bool> showRewarded() async {
+  Future<bool> showRewarded({String? userTag}) async {
     if (!_ready) return false;
     final done = Completer<bool>();
     var earned = false;
@@ -59,6 +62,8 @@ class AdMobAds implements AdsService {
       request: const AdRequest(nonPersonalizedAds: true),
       rewardedAdLoadCallback: RewardedAdLoadCallback(
         onAdLoaded: (ad) {
+          final options = rewardOptionsFor(userTag);
+          if (options != null) ad.setServerSideOptions(options);
           ad.fullScreenContentCallback = FullScreenContentCallback(
             onAdDismissedFullScreenContent: (ad) {
               ad.dispose();
@@ -116,3 +121,8 @@ class _BannerState extends State<_Banner> {
     return SizedBox(width: 320, height: 50, child: AdWidget(ad: _ad!));
   }
 }
+
+/// The server-side verification options for a rewarded ad. The server reads
+/// `user_id` from Google's signed callback, so it must be this account's tag.
+ServerSideVerificationOptions? rewardOptionsFor(String? userTag) =>
+    (userTag == null || userTag.isEmpty) ? null : ServerSideVerificationOptions(userId: userTag);

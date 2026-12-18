@@ -28,6 +28,7 @@ pub struct AppState {
     pub minter: TokenMinter,
     pub buddy: Arc<dyn BuddyProvider>,
     pub billing: Arc<dyn PurchaseVerifier>,
+    pub ssv: Arc<dyn crate::ssv::SsvKeys>,
 }
 
 impl AppState {
@@ -54,6 +55,11 @@ impl AppState {
             rooms,
             buddy,
             billing,
+            ssv: Arc::new(crate::ssv::GoogleSsvKeys {
+                url: std::env::var("ADMOB_SSV_KEYS_URL").unwrap_or_else(|_| crate::ssv::GOOGLE_KEYS_URL.into()),
+                client: reqwest::Client::new(),
+                cache: Default::default(),
+            }),
         }
     }
 }

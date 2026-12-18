@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../core/flags.dart';
 import '../core/api.dart';
 import '../core/models.dart';
+import '../services/billing.dart';
 import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
@@ -154,7 +155,8 @@ class HomeScreen extends StatelessWidget {
 
   Future<void> _watchAd(BuildContext context) async {
     final app = context.read<AppState>();
-    final watched = await app.ads.showRewarded();
+    final id = app.me?.id;
+    final watched = await app.ads.showRewarded(userTag: id == null ? null : accountTagFor(id));
     if (!watched) {
       if (context.mounted) showSnack(context, 'No ad to show right now. Try again in a bit.');
       return;

@@ -12,7 +12,8 @@ server/   Rust server: sign-in, matching, LiveKit tokens, feature flags,
 deploy/   docker-compose for LiveKit + Postgres + Redis + server
 docs/     plan.md (the full product plan), design/ (mobile screens: open
           docs/design/index.html), brand/ (logo options; chosen:
-          3-chai-from-above, see docs/brand/CHOSEN.md)
+          3-chai-from-above, see docs/brand/CHOSEN.md), security/
+          (the security review: docs/security/report.md)
 ```
 
 ## Run locally

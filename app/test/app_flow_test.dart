@@ -139,6 +139,33 @@ void main() {
     expect(find.text('Hi Chaiwala'), findsOneWidget);
   });
 
+  testWidgets('blocking tells the server it was a block, and a hidden number stays hidden', (tester) async {
+    server
+      ..dobSet = true
+      ..rules = true
+      ..nickname = 'Chaiwala'
+      ..interests = ['A', 'B', 'C'];
+    await app.session.saveToken('tok');
+    await tester.pumpWidget(TapriApp(state: app));
+    await app.boot();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('start_text')));
+    await tester.pumpAndSettle();
+
+    // A modified app on the other side skips its own filter.
+    await peer.sendMessage('p1', 'whatsapp me 98765 43210', DateTime.now());
+    await tester.pumpAndSettle();
+    expect(find.text('whatsapp me 98765 43210'), findsNothing);
+    expect(find.text('Message hidden: it had a phone number.'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('chat_menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Block'));
+    await tester.pumpAndSettle();
+    expect(server.calls, contains('POST /blocks'));
+    expect(server.leaveReasons, ['block'], reason: "a block is free on the server only when it's sent as 'block'");
+  });
+
   testWidgets('skip counts down and finds the next person', (tester) async {
     server
       ..dobSet = true

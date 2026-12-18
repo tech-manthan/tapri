@@ -25,10 +25,11 @@ async fn main() {
 
     let otp: Arc<dyn OtpSender> = match cfg.otp_provider.as_str() {
         "msg91" => Arc::new(Msg91Sender { auth_key: cfg.msg91_auth_key.clone(), template_id: cfg.msg91_template_id.clone(), client: reqwest::Client::new() }),
-        _ => {
+        "dev" => {
             tracing::warn!("OTP_PROVIDER=dev: every code is {}", cfg.dev_otp_code);
             Arc::new(DevOtpSender { code: cfg.dev_otp_code.clone() })
         }
+        other => panic!("unknown OTP_PROVIDER {other}"),
     };
     let rooms = Arc::new(HttpRoomService { base_url: cfg.livekit_http_url.clone(), minter: tapri_server::livekit::TokenMinter::new(&cfg.livekit_api_key, &cfg.livekit_api_secret), client: reqwest::Client::new() });
     // Google Play checks need a service account; without one only test tokens work, outside prod.
@@ -44,7 +45,7 @@ async fn main() {
                 client,
             })
         }
-        _ => Arc::new(DevVerifier { allow: !cfg.is_prod() }),
+        _ => Arc::new(DevVerifier { allow: cfg.allows_dev_shortcuts() }),
     };
     let bind = cfg.bind_addr.clone();
     let state = AppState::new(db.clone(), cfg, otp, rooms, Arc::new(ScriptedBuddy), billing);
@@ -53,5 +54,5 @@ async fn main() {
     let app = tapri_server::build_app(state);
     let listener = tokio::net::TcpListener::bind(&bind).await.expect("bind");
     tracing::info!("Tapri server on {bind}");
-    axum::serve(listener, app).await.expect("serve");
+    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.expect("serve");
 }

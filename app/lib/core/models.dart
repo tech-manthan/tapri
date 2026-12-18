@@ -205,9 +205,19 @@ class ChatMessage {
 
   /// 'text' for a typed message, 'gift' for a gift line shown in the chat.
   final String kind;
-  const ChatMessage({required this.id, required this.mine, required this.text, required this.at, this.kind = 'text'});
+
+  /// Set when a message from the other side broke the filter. The screen shows
+  /// this note instead of [text]; a report still carries the real text so
+  /// moderators see what was sent.
+  final String? hiddenNote;
+  const ChatMessage(
+      {required this.id, required this.mine, required this.text, required this.at, this.kind = 'text', this.hiddenNote});
 
   bool get isGift => kind == 'gift';
+  bool get isHidden => hiddenNote != null;
+
+  /// What the chat screen shows.
+  String get shown => hiddenNote ?? text;
 
   /// `at` is Unix milliseconds, as the server expects.
   Map<String, dynamic> toReportJson() => {'from': mine ? 'me' : 'them', 'text': text, 'at': at.millisecondsSinceEpoch};

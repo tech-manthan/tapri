@@ -12,6 +12,17 @@ class AppConfig {
   /// Set to false to run without any ads SDK (tests, screenshots).
   static const adsEnabled = bool.fromEnvironment('ADS', defaultValue: true);
 
+  /// A release build must talk to the server over https: sessions and sign-in
+  /// codes travel on this connection. Debug builds may use plain http for the
+  /// emulator. Returns why the URL is refused, or null when it is fine.
+  static String? checkApiUrl(String url, {required bool release}) {
+    final u = Uri.tryParse(url);
+    if (u == null || u.host.isEmpty) return 'API_URL is not a valid address.';
+    if (release && u.scheme != 'https') return 'Release builds need an https API_URL.';
+    if (u.scheme != 'https' && u.scheme != 'http') return 'API_URL must be http or https.';
+    return null;
+  }
+
   /// Where the web pages live (account deletion, grievance, privacy).
   static String page(String path) => '$apiUrl$path';
 }
