@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use sqlx::postgres::PgPoolOptions;
-use tapri_server::billing::DevVerifier;
+use tapri_server::billing::{DevVerifier, GooglePlayVerifier, PurchaseVerifier, ServiceAccountTokens};
 use tapri_server::buddy::ScriptedBuddy;
 use tapri_server::config::Config;
 use tapri_server::livekit::HttpRoomService;
@@ -31,8 +31,21 @@ async fn main() {
         }
     };
     let rooms = Arc::new(HttpRoomService { base_url: cfg.livekit_http_url.clone(), minter: tapri_server::livekit::TokenMinter::new(&cfg.livekit_api_key, &cfg.livekit_api_secret), client: reqwest::Client::new() });
-    // Google Play verification needs a service account; until then only test tokens work outside prod.
-    let billing = Arc::new(DevVerifier { allow: !cfg.is_prod() });
+    // Google Play checks need a service account; without one only test tokens work, outside prod.
+    let billing: Arc<dyn PurchaseVerifier> = match std::env::var("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON") {
+        Ok(path) if !path.is_empty() => {
+            let json = std::fs::read_to_string(&path).expect("read GOOGLE_PLAY_SERVICE_ACCOUNT_JSON");
+            let client = reqwest::Client::new();
+            let tokens = ServiceAccountTokens::from_json(&json, client.clone()).expect("Google Play service account");
+            Arc::new(GooglePlayVerifier {
+                package: std::env::var("ANDROID_PACKAGE").unwrap_or_else(|_| "in.tapri.tapri".into()),
+                base_url: "https://androidpublisher.googleapis.com".into(),
+                tokens: Arc::new(tokens),
+                client,
+            })
+        }
+        _ => Arc::new(DevVerifier { allow: !cfg.is_prod() }),
+    };
     let bind = cfg.bind_addr.clone();
     let state = AppState::new(db.clone(), cfg, otp, rooms, Arc::new(ScriptedBuddy), billing);
 

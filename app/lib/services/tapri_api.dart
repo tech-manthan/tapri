@@ -110,6 +110,10 @@ class TapriApi {
   Future<String> buddyReply(List<Map<String, String>> history) async =>
       (await api.post('/buddy/reply', {'history': history}))['text'] as String;
 
+  /// Sends a Play purchase to the server, which checks it with Google.
+  Future<Map<String, dynamic>> verifyPurchase(String productId, String token) =>
+      api.post('/purchases/verify', {'product_id': productId, 'purchase_token': token});
+
   Future<String> requestFriend(String roomId) async => (await api.post('/friends', {'room_id': roomId}))['status'] as String;
 
   Future<List<Map<String, dynamic>>> friends() async =>

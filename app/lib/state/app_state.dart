@@ -7,6 +7,7 @@ import '../core/models.dart';
 import '../core/session.dart';
 import '../services/ads.dart';
 import '../services/auth_service.dart';
+import '../services/billing.dart';
 import '../services/chat_transport.dart';
 import '../services/tapri_api.dart';
 
@@ -20,6 +21,7 @@ class AppState extends ChangeNotifier {
   final SessionStore session;
   final AdsService ads;
   final ChatTransport Function() newTransport;
+  final BillingService billing;
 
   AppState({
     required this.client,
@@ -28,9 +30,38 @@ class AppState extends ChangeNotifier {
     required this.ads,
     ChatTransport Function()? newTransport,
     TapriApi? api,
+    BillingService? billing,
   })  : api = api ?? TapriApi(client),
+        billing = billing ?? NoBilling(),
         newTransport = newTransport ?? LiveKitChatTransport.new {
     client.onUnauthorized = _signedOutByServer;
+    this.billing.purchases.listen(_onPurchase);
+  }
+
+  /// Last purchase result, for the Plus and coin screens to show.
+  String? purchaseMessage;
+
+  Future<void> _onPurchase(CompletedPurchase p) async {
+    if (me == null) return;
+    try {
+      await api.verifyPurchase(p.productId, p.token);
+      await billing.finish(p);
+      purchaseMessage = p.productId.startsWith('coins_') ? 'Coins added.' : 'Welcome to Plus!';
+      await refresh();
+    } on ApiException catch (e) {
+      // Leave it unfinished so Play redelivers it and we can try again,
+      // unless the server says it was already granted.
+      if (e.code == 'already_used') await billing.finish(p);
+      purchaseMessage = e.message;
+      notifyListeners();
+    }
+  }
+
+  Future<void> buy(String productId) async {
+    final id = me?.id;
+    if (id == null) return;
+    purchaseMessage = null;
+    await billing.buy(productId, accountTag: accountTagFor(id));
   }
 
   Stage stage = Stage.loading;

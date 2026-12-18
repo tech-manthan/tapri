@@ -10,6 +10,7 @@ import 'screens/sign_up_screen.dart';
 import 'screens/welcome_screen.dart';
 import 'services/ads.dart';
 import 'services/auth_service.dart';
+import 'services/billing.dart';
 import 'state/app_state.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
@@ -18,7 +19,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final client = ApiClient(AppConfig.apiUrl);
   final AdsService ads = AppConfig.adsEnabled ? AdMobAds() : const NoAds();
-  final app = AppState(client: client, auth: ServerPhoneAuth(client), session: SessionStore(), ads: ads);
+  final app = AppState(client: client, auth: ServerPhoneAuth(client), session: SessionStore(), ads: ads, billing: PlayBilling());
   runApp(TapriApp(state: app));
   ads.init();
   app.boot();

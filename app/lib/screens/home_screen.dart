@@ -37,7 +37,11 @@ class HomeScreen extends StatelessWidget {
               AvatarBubble(avatar: me?.avatar, size: 44),
               const SizedBox(width: 12),
               Expanded(child: Text('Hi ${me?.nickname ?? ''}', style: t.titleLarge, overflow: TextOverflow.ellipsis)),
-              if (flags['gifts_coins'].on) Pill('🪙 ${me?.coins ?? 0}'),
+              if (flags['gifts_coins'].on)
+                GestureDetector(
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PremiumScreen(coins: true))),
+                  child: Pill('🪙 ${me?.coins ?? 0}'),
+                ),
             ]),
             const SizedBox(height: 12),
             Row(children: [

@@ -133,7 +133,7 @@ pub async fn verify_purchase(
     }
     let verified = state
         .billing
-        .verify(&req.product_id, &req.purchase_token)
+        .verify(u.id, &req.product_id, &req.purchase_token)
         .await
         .map_err(|e| AppError::bad_request("purchase_invalid", e))?;
     sqlx::query("INSERT INTO purchases (id, user_id, product_id, purchase_token) VALUES ($1, $2, $3, $4)")

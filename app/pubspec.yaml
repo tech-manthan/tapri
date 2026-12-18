@@ -41,6 +41,7 @@ dependencies:
   livekit_client: ^2.15.0
   google_mobile_ads: ^9.3.0
   flutter_svg: ^2.6.0
+  in_app_purchase: ^3.3.2
 
 dev_dependencies:
   flutter_test:

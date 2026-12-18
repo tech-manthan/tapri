@@ -12,6 +12,7 @@ class FakeServer {
   List<String> interests = [];
   int skipsLeft = 20;
   Map<String, dynamic>? lastReport;
+  Map<String, dynamic>? lastPurchase;
   final calls = <String>[];
   final flags = <String, Map<String, dynamic>>{
     'banner_ads': {'on': true, 'locked': false, 'tier': 'free', 'config': {}},
@@ -97,6 +98,12 @@ class FakeServer {
         return _json({'reported': true, 'id': 'rep-1', 'blocked': true});
       case 'POST /blocks':
         return _json({'blocked': true});
+      case 'POST /purchases/verify':
+        lastPurchase = body;
+        if (!(body['purchase_token'] as String).startsWith('test_')) {
+          return _json({'error': 'purchase_invalid', 'message': "Google Play doesn't know this purchase."}, 400);
+        }
+        return _json({'plus': true, 'coins': 0});
       case 'POST /me/logout':
         return _json({'ok': true});
     }
