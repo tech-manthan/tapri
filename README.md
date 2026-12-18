@@ -1,0 +1,60 @@
+# Tapri
+
+Random one-to-one chat for India, Android first. Text chat travels over LiveKit
+data packets straight between the two phones; **the server never sees or stores
+messages**. The one exception is a report: the reporter's phone sends the last
+20 messages of that chat, which are kept only until a moderator handles it.
+
+```
+app/      Flutter app (Android first)
+server/   Rust server: sign-in, matching, LiveKit tokens, feature flags,
+          reports and bans, admin dashboard, account deletion and grievance pages
+deploy/   docker-compose for LiveKit + Postgres + Redis + server
+```
+
+## Run locally
+
+```bash
+cp deploy/.env.example deploy/.env
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env up --build
+```
+
+* API: http://localhost:8080/v1/status
+* Admin dashboard: http://localhost:8080/admin/ (sign in with `ADMIN_TOKEN`)
+* Account deletion page (for the Play Store listing): http://localhost:8080/account/delete
+* With `OTP_PROVIDER=dev` no SMS is sent and every code is `123456`.
+
+### Server tests
+
+```bash
+cd server
+DATABASE_URL=postgres://user@localhost:5432/postgres cargo test
+```
+
+The API tests create a fresh database per test, so the user needs `CREATEDB`.
+
+## What you need to set up before launch
+
+None of these are set up yet; the code has placeholders.
+
+1. **LiveKit server** on a VPS with a domain and TLS (wss://). Put the key and
+   secret in `deploy/livekit.yaml` and `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET`.
+2. **SMS OTP**: an MSG91 account (or swap in Firebase phone auth), a DLT-registered
+   sender and OTP template. Set `OTP_PROVIDER=msg91`, `MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID`.
+3. **Secrets**: real values for `JWT_SECRET`, `PHONE_PEPPER`, `DATA_KEY_HEX`
+   (`openssl rand -hex 32`) and `ADMIN_TOKEN`. The server refuses to start with
+   `APP_ENV=prod` while placeholders remain.
+4. **AdMob**: app ID and banner / rewarded ad unit IDs (the app uses Google's test IDs).
+5. **Google Play Console**: the app listing, Plus subscription and coin products
+   (`plus_monthly`, `plus_yearly`, `coins_60`, `coins_150`, `coins_400`), and a
+   service account so the server can verify purchases. Until then only `test_*`
+   purchase tokens work, and never in prod.
+6. **Grievance officer** name and email (IT Rules, 2021) in `server/src/routes/pages.rs`.
+7. **Lawyer review** of the privacy policy and terms (DPDP Act, 2023, IT Rules).
+
+## Feature flags
+
+Every feature in the plan is a row in `feature_flags`, seeded by the migrations.
+Phase 1 features are on; everything else starts off. Switch them on from the
+admin dashboard, by tier (free, plus, coins), rollout percentage, region,
+karma, or verified users only. The app reads them from `GET /v1/config`.

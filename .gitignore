@@ -1,0 +1,8 @@
+target/
+**/build/
+.dart_tool/
+.flutter-plugins*
+*.iml
+.env
+.idea/
+app/android/local.properties

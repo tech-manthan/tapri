@@ -1,0 +1,250 @@
+//! Report, block and grievance endpoints.
+
+use axum::extract::{Path, State};
+use axum::Json;
+use chrono::{Duration, Utc};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use crate::auth::{ActiveUser, AuthUser};
+use crate::error::{AppError, AppResult};
+use crate::state::AppState;
+use crate::validate::check_text;
+
+pub const REPORT_REASONS: &[&str] = &[
+    "nudity", "sexual", "harassment", "hate", "under_18", "spam", "scam", "violence", "self_harm", "impersonation", "other",
+];
+
+/// IT Rules: nudity, sexual content and impersonation within 24 hours; we use 24h for
+/// anything about minors or self-harm too, and 72 hours for the rest.
+pub fn due_hours(reason: &str) -> i64 {
+    match reason {
+        "nudity" | "sexual" | "impersonation" | "under_18" | "self_harm" | "violence" => 24,
+        _ => 72,
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReportMessage {
+    /// "me" or "them", from the reporter's point of view.
+    pub from: String,
+    pub text: String,
+    /// Unix milliseconds, as seen on the reporter's phone.
+    pub at: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReportRequest {
+    pub room_id: Option<String>,
+    pub reported_user_id: Uuid,
+    pub reason: String,
+    pub details: Option<String>,
+    #[serde(default)]
+    pub messages: Vec<ReportMessage>,
+    #[serde(default = "yes")]
+    pub also_block: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+pub async fn create_report(
+    State(state): State<AppState>,
+    AuthUser(u): AuthUser,
+    Json(req): Json<ReportRequest>,
+) -> AppResult<Json<Value>> {
+    if !REPORT_REASONS.contains(&req.reason.as_str()) {
+        return Err(AppError::bad_request("bad_reason", "Pick a reason."));
+    }
+    if req.reported_user_id == u.id {
+        return Err(AppError::bad_request("self_report", "You can't report yourself."));
+    }
+    // You can only report someone you were matched with (or a friend, later).
+    let matched: (i64,) = sqlx::query_as(
+        "SELECT count(*) FROM match_log WHERE ((user_a = $1 AND user_b = $2) OR (user_a = $2 AND user_b = $1))
+           AND ($3::text IS NULL OR room_id = $3) AND started_at > now() - interval '90 days'",
+    )
+    .bind(u.id)
+    .bind(req.reported_user_id)
+    .bind(&req.room_id)
+    .fetch_one(&state.db)
+    .await?;
+    let friends: (i64,) = sqlx::query_as("SELECT count(*) FROM friends WHERE (user_a = $1 AND user_b = $2) OR (user_a = $2 AND user_b = $1)")
+        .bind(u.id)
+        .bind(req.reported_user_id)
+        .fetch_one(&state.db)
+        .await?;
+    if matched.0 == 0 && friends.0 == 0 {
+        return Err(AppError::not_found("We couldn't find that chat."));
+    }
+    let dup: (i64,) = sqlx::query_as(
+        "SELECT count(*) FROM reports WHERE reporter = $1 AND reported = $2 AND created_at > now() - interval '1 hour'",
+    )
+    .bind(u.id)
+    .bind(req.reported_user_id)
+    .fetch_one(&state.db)
+    .await?;
+
+    let attach = state.flags.get(&state.db, "report_attach_messages").await?;
+    let (attach_on, max_msgs) = match &attach {
+        Some(f) if f.enabled => (true, f.config.get("count").and_then(|v| v.as_u64()).unwrap_or(20) as usize),
+        _ => (false, 0),
+    };
+    let messages: Option<Value> = if attach_on && !req.messages.is_empty() {
+        let start = req.messages.len().saturating_sub(max_msgs);
+        Some(json!(req.messages[start..]
+            .iter()
+            .map(|m| json!({
+                "from": if m.from == "me" { "reporter" } else { "reported" },
+                "text": m.text.chars().take(1000).collect::<String>(),
+                "at": m.at,
+            }))
+            .collect::<Vec<_>>()))
+    } else {
+        None
+    };
+    let details = req.details.as_ref().map(|d| d.chars().take(1000).collect::<String>());
+
+    let id = Uuid::new_v4();
+    if dup.0 == 0 {
+        sqlx::query(
+            "INSERT INTO reports (id, room_id, reporter, reported, reason, details, messages, due_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        )
+        .bind(id)
+        .bind(&req.room_id)
+        .bind(u.id)
+        .bind(req.reported_user_id)
+        .bind(&req.reason)
+        .bind(details)
+        .bind(messages)
+        .bind(Utc::now() + Duration::hours(due_hours(&req.reason)))
+        .execute(&state.db)
+        .await?;
+        // Plan: a reported user is paused from matching at once until a moderator reviews.
+        sqlx::query("UPDATE users SET status = 'paused' WHERE id = $1 AND status = 'active'")
+            .bind(req.reported_user_id)
+            .execute(&state.db)
+            .await?;
+        state.matcher.cancel(req.reported_user_id);
+    }
+    if req.also_block {
+        block(&state, u.id, req.reported_user_id).await?;
+    }
+    Ok(Json(json!({ "reported": true, "id": id, "blocked": req.also_block })))
+}
+
+async fn block(state: &AppState, me: Uuid, other: Uuid) -> AppResult<()> {
+    sqlx::query("INSERT INTO blocks (blocker, blocked) SELECT $1, $2 WHERE EXISTS (SELECT 1 FROM users WHERE id = $2) ON CONFLICT DO NOTHING")
+        .bind(me)
+        .bind(other)
+        .execute(&state.db)
+        .await?;
+    let (a, b) = if me < other { (me, other) } else { (other, me) };
+    sqlx::query("DELETE FROM friends WHERE user_a = $1 AND user_b = $2").bind(a).bind(b).execute(&state.db).await?;
+    sqlx::query("DELETE FROM friend_requests WHERE (from_user = $1 AND to_user = $2) OR (from_user = $2 AND to_user = $1)")
+        .bind(me)
+        .bind(other)
+        .execute(&state.db)
+        .await?;
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BlockRequest {
+    pub user_id: Uuid,
+}
+
+pub async fn create_block(
+    State(state): State<AppState>,
+    ActiveUser(u): ActiveUser,
+    Json(req): Json<BlockRequest>,
+) -> AppResult<Json<Value>> {
+    if req.user_id == u.id {
+        return Err(AppError::bad_request("self_block", "You can't block yourself."));
+    }
+    block(&state, u.id, req.user_id).await?;
+    Ok(Json(json!({ "blocked": true })))
+}
+
+pub async fn list_blocks(State(state): State<AppState>, AuthUser(u): AuthUser) -> AppResult<Json<Value>> {
+    let rows: Vec<(Uuid, Option<String>, chrono::DateTime<Utc>)> = sqlx::query_as(
+        "SELECT b.blocked, u.nickname, b.created_at FROM blocks b JOIN users u ON u.id = b.blocked WHERE b.blocker = $1 ORDER BY b.created_at DESC",
+    )
+    .bind(u.id)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(json!({
+        "blocks": rows.into_iter().map(|(id, n, at)| json!({"user_id": id, "nickname": n, "at": at})).collect::<Vec<_>>()
+    })))
+}
+
+pub async fn delete_block(
+    State(state): State<AppState>,
+    AuthUser(u): AuthUser,
+    Path(other): Path<Uuid>,
+) -> AppResult<Json<Value>> {
+    sqlx::query("DELETE FROM blocks WHERE blocker = $1 AND blocked = $2").bind(u.id).bind(other).execute(&state.db).await?;
+    Ok(Json(json!({ "unblocked": true })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GrievanceRequest {
+    pub contact: String,
+    #[serde(default = "other")]
+    pub category: String,
+    pub message: String,
+}
+
+fn other() -> String {
+    "other".into()
+}
+
+/// Insert a grievance (from the app or the public web form).
+pub async fn file_grievance(state: &AppState, user: Option<Uuid>, req: &GrievanceRequest) -> AppResult<Uuid> {
+    let contact = req.contact.trim();
+    let message = req.message.trim();
+    if contact.is_empty() || contact.len() > 120 {
+        return Err(AppError::bad_request("bad_contact", "Give an email or phone number we can reply to."));
+    }
+    if message.len() < 10 || message.len() > 4000 {
+        return Err(AppError::bad_request("bad_message", "Describe the problem in 10 to 4000 characters."));
+    }
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO grievances (id, user_id, contact, category, message) VALUES ($1, $2, $3, $4, $5)")
+        .bind(id)
+        .bind(user)
+        .bind(contact)
+        .bind(req.category.chars().take(40).collect::<String>())
+        .bind(message)
+        .execute(&state.db)
+        .await?;
+    Ok(id)
+}
+
+pub async fn create_grievance(
+    State(state): State<AppState>,
+    AuthUser(u): AuthUser,
+    Json(req): Json<GrievanceRequest>,
+) -> AppResult<Json<Value>> {
+    let id = file_grievance(&state, Some(u.id), &req).await?;
+    Ok(Json(json!({ "id": id, "acknowledge_within_hours": 24, "resolve_within_days": 15 })))
+}
+
+/// Used by the friend and nickname flows to refuse contact details.
+pub fn clean_or_reject(text: &str) -> AppResult<()> {
+    check_text(text).map_err(|_| AppError::bad_request("filtered", "Keep it kind, and don't share contact details or links."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn due_times() {
+        assert_eq!(due_hours("nudity"), 24);
+        assert_eq!(due_hours("under_18"), 24);
+        assert_eq!(due_hours("spam"), 72);
+    }
+}

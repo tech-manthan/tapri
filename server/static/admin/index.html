@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tapri admin</title>
+<style>
+:root{--p:#5B3DF5;--pd:#3F24C9;--sa:#FF8A2A;--ok:#0E8A5A;--bad:#D2353B;--bg:#fff;--s:#F4F1FF;--t2:#5A5568;--ink:#16131F;--b:#E4E0EE}
+@media (prefers-color-scheme:dark){:root{--p:#8C76FF;--sa:#FF9D4D;--ok:#3DD598;--bad:#FF6B70;--bg:#0F0D16;--s:#1C1928;--t2:#ABA6BD;--ink:#F3F1FA;--b:#2C2840}}
+*{box-sizing:border-box}body{margin:0;font-family:"Plus Jakarta Sans",system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{display:flex;align-items:center;gap:16px;padding:16px 24px;border-bottom:1px solid var(--b)}
+header b{color:var(--p);font-size:20px}nav button{background:none;border:0;padding:8px 14px;border-radius:999px;font:inherit;color:var(--t2);cursor:pointer}
+nav button.on{background:var(--s);color:var(--p);font-weight:700}
+main{padding:24px;max-width:1100px;margin:0 auto}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px}
+.card{background:var(--s);border-radius:16px;padding:16px}.num{font-size:28px;font-weight:800}.lbl{color:var(--t2);font-size:13px}
+table{width:100%;border-collapse:collapse}td,th{padding:10px 8px;border-bottom:1px solid var(--b);text-align:left;vertical-align:top;font-size:14px}
+th{color:var(--t2);font-weight:600}.pill{display:inline-block;padding:2px 10px;border-radius:999px;background:var(--s);font-size:12px}
+.late{color:var(--bad);font-weight:700}.btn{border:0;border-radius:12px;padding:8px 12px;font:inherit;cursor:pointer;background:var(--p);color:#fff;margin:2px}
+.btn.ghost{background:var(--s);color:var(--ink)}.btn.bad{background:var(--bad)}input[type=text],input[type=number],input[type=password]{padding:8px;border:1px solid var(--b);border-radius:10px;background:var(--bg);color:var(--ink);font:inherit}
+.msgs{max-height:220px;overflow:auto;background:var(--bg);border-radius:12px;padding:8px;margin-top:6px}.them{color:var(--sa)}.me{color:var(--p)}
+#login{max-width:360px;margin:80px auto}.err{color:var(--bad)}
+</style>
+</head>
+<body>
+<div id="login" hidden>
+  <h2>Tapri admin</h2>
+  <p class="lbl">Enter the ADMIN_TOKEN set on the server. It stays in this tab only.</p>
+  <input id="tok" type="password" style="width:100%"><br><br>
+  <button class="btn" onclick="saveTok()">Sign in</button> <span id="lerr" class="err"></span>
+</div>
+<div id="app" hidden>
+  <header><b>Tapri admin</b>
+    <nav id="nav"></nav>
+    <span style="flex:1"></span><button class="btn ghost" onclick="logout()">Sign out</button>
+  </header>
+  <main id="view"></main>
+</div>
+<script>
+const tabs = { stats: "Numbers", reports: "Report queue", flags: "Feature flags", bans: "Bans", grievances: "Grievances" };
+let tab = "stats";
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const tok = () => sessionStorage.getItem("tapri_admin");
+async function api(path, opts = {}) {
+  const r = await fetch("/v1/admin" + path, { ...opts, headers: { "authorization": "Bearer " + tok(), "content-type": "application/json" } });
+  if (r.status === 401) { logout(); throw new Error("signed out"); }
+  const j = await r.json();
+  if (!r.ok) { alert(j.message || "Failed"); throw new Error(j.message); }
+  return j;
+}
+function saveTok() { sessionStorage.setItem("tapri_admin", document.getElementById("tok").value.trim()); boot(); }
+function logout() { sessionStorage.removeItem("tapri_admin"); boot(); }
+function boot() {
+  const has = !!tok();
+  document.getElementById("login").hidden = has;
+  document.getElementById("app").hidden = !has;
+  if (has) show(tab);
+}
+function show(t) {
+  tab = t;
+  document.getElementById("nav").innerHTML = Object.entries(tabs).map(([k, v]) => `<button class="${k === t ? "on" : ""}" onclick="show('${k}')">${v}</button>`).join("");
+  ({ stats, reports, flags, bans, grievances })[t]();
+}
+const V = h => document.getElementById("view").innerHTML = h;
+const when = d => d ? new Date(d).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }) : "";
+
+async function stats() {
+  const s = await api("/stats");
+  const items = [["online_now", "Online now"], ["waiting_now", "Waiting for a match"], ["chats_today", "Chats today"], ["signups_today", "Sign-ups today"],
+    ["users_total", "Users"], ["plus_users", "Plus users"], ["open_reports", "Open reports"], ["overdue_reports", "Overdue reports"],
+    ["open_grievances", "Open grievances"], ["active_bans", "Active bans"]];
+  V(`<div class="grid">${items.map(([k, l]) => `<div class="card"><div class="num ${k === "overdue_reports" && s[k] > 0 ? "late" : ""}">${esc(s[k])}</div><div class="lbl">${l}</div></div>`).join("")}</div>`);
+}
+
+async function reports() {
+  const { reports, now } = await api("/reports");
+  if (!reports.length) return V(`<p>No open reports.</p>`);
+  V(`<table><tr><th>Due</th><th>Reported</th><th>Reason</th><th>Last messages</th><th></th></tr>${reports.map(r => `
+    <tr><td class="${new Date(r.due_at) < new Date(now) ? "late" : ""}">${when(r.due_at)}</td>
+    <td>${esc(r.reported_nickname || "deleted")}<div class="lbl">karma ${esc(r.reported_karma)} · ${esc(r.previous_reports)} earlier reports</div></td>
+    <td><span class="pill">${esc(r.reason)}</span><div>${esc(r.details)}</div></td>
+    <td><div class="msgs">${(r.messages || []).map(m => `<div><b class="${m.from === "them" ? "them" : "me"}">${m.from === "them" ? "Reported" : "Reporter"}:</b> ${esc(m.text)}</div>`).join("") || '<span class="lbl">None sent</span>'}</div></td>
+    <td><button class="btn ghost" onclick="resolve('${r.id}','dismiss')">Dismiss</button>
+        <button class="btn" onclick="resolve('${r.id}','warn')">Warn</button>
+        <button class="btn bad" onclick="resolve('${r.id}','ban')">Ban</button></td></tr>`).join("")}</table>`);
+}
+async function resolve(id, action) {
+  let body = { action };
+  if (action === "ban") {
+    const d = prompt("Ban for how many days? Leave empty for permanent.", "");
+    if (d === null) return;
+    if (d.trim()) body.ban_days = parseInt(d, 10);
+  }
+  const note = prompt("Note (optional)", "");
+  if (note) body.note = note;
+  await api(`/reports/${id}/resolve`, { method: "POST", body: JSON.stringify(body) });
+  reports();
+}
+
+async function flags() {
+  const { flags } = await api("/flags");
+  V(`<table><tr><th>Phase</th><th>Flag</th><th>On</th><th>Tier</th><th>Rollout %</th><th>Min karma</th><th>Verified</th><th>Config</th><th></th></tr>${flags.map(f => `
+    <tr id="f_${f.key}"><td>${f.phase}</td><td><b>${esc(f.key)}</b><div class="lbl">${esc(f.description)}</div></td>
+    <td><input type="checkbox" data-k="enabled" ${f.enabled ? "checked" : ""}></td>
+    <td><select data-k="tier">${["free", "plus", "coins", "internal"].map(t => `<option ${t === f.tier ? "selected" : ""}>${t}</option>`).join("")}</select></td>
+    <td><input type="number" min="0" max="100" data-k="rollout_percent" value="${f.rollout_percent}" style="width:70px"></td>
+    <td><input type="number" min="0" data-k="min_karma" value="${f.min_karma}" style="width:70px"></td>
+    <td><input type="checkbox" data-k="requires_verified" ${f.requires_verified ? "checked" : ""}></td>
+    <td><input type="text" data-k="config" value='${esc(JSON.stringify(f.config))}' style="width:220px"></td>
+    <td><button class="btn" onclick="saveFlag('${f.key}')">Save</button></td></tr>`).join("")}</table>`);
+}
+async function saveFlag(key) {
+  const row = document.getElementById("f_" + key), b = {};
+  row.querySelectorAll("[data-k]").forEach(el => {
+    const k = el.dataset.k;
+    if (el.type === "checkbox") b[k] = el.checked;
+    else if (el.type === "number") b[k] = parseInt(el.value, 10);
+    else if (k === "config") { try { b[k] = JSON.parse(el.value); } catch { alert("Config isn't valid JSON"); throw 0; } }
+    else b[k] = el.value;
+  });
+  await api(`/flags/${key}`, { method: "PATCH", body: JSON.stringify(b) });
+  flags();
+}
+
+async function bans() {
+  const { bans } = await api("/bans");
+  V(`<table><tr><th>When</th><th>User</th><th>By</th><th>Reason</th><th>Until</th><th></th></tr>${bans.map(b => `
+    <tr><td>${when(b.created_at)}</td><td class="lbl">${esc(b.user_id)}</td><td>${b.by_phone ? "number" : "device"}</td>
+    <td><span class="pill">${esc(b.reason)}</span></td><td>${b.expires_at ? when(b.expires_at) : "Permanent"}</td>
+    <td>${b.user_id && b.reason !== "under_18" ? `<button class="btn ghost" onclick="unban('${b.user_id}')">Lift</button>` : ""}</td></tr>`).join("")}</table>`);
+}
+async function unban(id) { if (confirm("Lift every ban for this user?")) { await api(`/users/${id}/unban`, { method: "POST" }); bans(); } }
+
+async function grievances() {
+  const { grievances } = await api("/grievances");
+  if (!grievances.length) return V(`<p>No open grievances.</p>`);
+  V(`<table><tr><th>Received</th><th>Contact</th><th>About</th><th>Message</th><th>Status</th><th></th></tr>${grievances.map(g => `
+    <tr><td>${when(g.created_at)}<div class="lbl">acknowledge by ${when(g.acknowledge_by)}</div></td><td>${esc(g.contact)}</td>
+    <td>${esc(g.category)}</td><td>${esc(g.message)}</td><td><span class="pill">${esc(g.status)}</span></td>
+    <td>${g.status === "open" ? `<button class="btn ghost" onclick="griev('${g.id}','acknowledged')">Acknowledge</button>` : ""}
+        <button class="btn" onclick="griev('${g.id}','resolved')">Resolve</button></td></tr>`).join("")}</table>`);
+}
+async function griev(id, status) {
+  const body = { status };
+  if (status === "resolved") { const r = prompt("How was it resolved?"); if (r === null) return; body.resolution = r; }
+  await api(`/grievances/${id}`, { method: "PATCH", body: JSON.stringify(body) });
+  grievances();
+}
+boot();
+</script>
+</body>
+</html>

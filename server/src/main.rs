@@ -1,0 +1,44 @@
+use std::sync::Arc;
+
+use sqlx::postgres::PgPoolOptions;
+use tapri_server::billing::DevVerifier;
+use tapri_server::buddy::ScriptedBuddy;
+use tapri_server::config::Config;
+use tapri_server::livekit::HttpRoomService;
+use tapri_server::otp::{DevOtpSender, Msg91Sender, OtpSender};
+use tapri_server::state::AppState;
+
+#[tokio::main]
+async fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,tower_http=info".into()))
+        .init();
+    let cfg = Config::from_env();
+    cfg.assert_prod_ready();
+
+    let db = PgPoolOptions::new()
+        .max_connections(20)
+        .connect(&cfg.database_url)
+        .await
+        .expect("connect to Postgres");
+    sqlx::migrate!("./migrations").run(&db).await.expect("run migrations");
+
+    let otp: Arc<dyn OtpSender> = match cfg.otp_provider.as_str() {
+        "msg91" => Arc::new(Msg91Sender { auth_key: cfg.msg91_auth_key.clone(), template_id: cfg.msg91_template_id.clone(), client: reqwest::Client::new() }),
+        _ => {
+            tracing::warn!("OTP_PROVIDER=dev: every code is {}", cfg.dev_otp_code);
+            Arc::new(DevOtpSender { code: cfg.dev_otp_code.clone() })
+        }
+    };
+    let rooms = Arc::new(HttpRoomService { base_url: cfg.livekit_http_url.clone(), minter: tapri_server::livekit::TokenMinter::new(&cfg.livekit_api_key, &cfg.livekit_api_secret), client: reqwest::Client::new() });
+    // Google Play verification needs a service account; until then only test tokens work outside prod.
+    let billing = Arc::new(DevVerifier { allow: !cfg.is_prod() });
+    let bind = cfg.bind_addr.clone();
+    let state = AppState::new(db.clone(), cfg, otp, rooms, Arc::new(ScriptedBuddy), billing);
+
+    tapri_server::spawn_retention(db);
+    let app = tapri_server::build_app(state);
+    let listener = tokio::net::TcpListener::bind(&bind).await.expect("bind");
+    tracing::info!("Tapri server on {bind}");
+    axum::serve(listener, app).await.expect("serve");
+}

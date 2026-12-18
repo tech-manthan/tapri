@@ -1,0 +1,364 @@
+//! Matching: join the queue, wait, get a room, leave or skip.
+
+use std::time::Duration;
+
+use axum::extract::State;
+use axum::Json;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use crate::auth::{flag_subject, ActiveUser, UserRow};
+use crate::error::{AppError, AppResult};
+use crate::matching::{JoinOutcome, Ticket};
+use crate::routes::me::load_user;
+use crate::state::AppState;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Peer {
+    pub id: Uuid,
+    pub nickname: String,
+    pub avatar: Option<String>,
+    pub interests: Vec<String>,
+    pub languages: Vec<String>,
+    pub verified: bool,
+    pub region: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MatchFound {
+    pub status: String,
+    pub room_id: String,
+    pub mode: String,
+    pub livekit_url: String,
+    pub token: String,
+    pub peer: Peer,
+    pub shared_interests: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icebreaker: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct MatchFilters {
+    #[serde(default)]
+    pub shared_interest_only: bool,
+    pub region: Option<String>,
+    pub age_min: Option<i32>,
+    pub age_max: Option<i32>,
+    #[serde(default)]
+    pub verified_only: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct JoinRequest {
+    #[serde(default = "text_mode")]
+    pub mode: String,
+    pub mood: Option<String>,
+    #[serde(default)]
+    pub filters: MatchFilters,
+}
+
+fn text_mode() -> String {
+    "text".into()
+}
+
+fn today() -> chrono::NaiveDate {
+    // Days roll over at midnight India time.
+    (chrono::Utc::now() + chrono::Duration::minutes(330)).date_naive()
+}
+
+/// Skips left today, or None when unlimited (Plus).
+pub async fn skips_left(state: &AppState, u: &UserRow) -> AppResult<Option<i32>> {
+    if u.is_plus() {
+        return Ok(None);
+    }
+    let row: Option<(i32, i32)> = sqlx::query_as("SELECT skips, rewarded_skips FROM daily_usage WHERE user_id = $1 AND day = $2")
+        .bind(u.id)
+        .bind(today())
+        .fetch_optional(&state.db)
+        .await?;
+    let (used, bonus) = row.unwrap_or((0, 0));
+    Ok(Some((state.cfg.free_skips_per_day + bonus - used).max(0)))
+}
+
+pub async fn add_usage(state: &AppState, user: Uuid, skips: i32, rewarded: i32) -> AppResult<()> {
+    sqlx::query(
+        "INSERT INTO daily_usage (user_id, day, skips, rewarded_skips) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (user_id, day) DO UPDATE SET skips = daily_usage.skips + $3, rewarded_skips = daily_usage.rewarded_skips + $4",
+    )
+    .bind(user)
+    .bind(today())
+    .bind(skips)
+    .bind(rewarded)
+    .execute(&state.db)
+    .await?;
+    Ok(())
+}
+
+async fn excluded_for(state: &AppState, user: Uuid) -> AppResult<std::collections::HashSet<Uuid>> {
+    let rows: Vec<(Uuid,)> = sqlx::query_as(
+        "SELECT blocked FROM blocks WHERE blocker = $1 UNION SELECT blocker FROM blocks WHERE blocked = $1",
+    )
+    .bind(user)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(rows.into_iter().map(|r| r.0).collect())
+}
+
+const ICEBREAKERS: &[(&str, &str)] = &[
+    ("cricket", "Kohli or Rohit, who's the better captain?"),
+    ("cricket", "Test cricket or T20, which would you watch all day?"),
+    ("music", "What song have you had on repeat this week?"),
+    ("bollywood", "Which Bollywood movie can you watch again and again?"),
+    ("movies", "Last movie that really surprised you?"),
+    ("coding", "Tabs or spaces? Defend your answer."),
+    ("travel", "One place in India everyone should visit once?"),
+    ("food", "Best street food in your city?"),
+    ("gaming", "Which game are you playing right now?"),
+    ("books", "A book you'd recommend to anyone?"),
+    ("fitness", "Morning workout or evening workout?"),
+    ("anime", "Which anime would you show a beginner first?"),
+];
+const GENERAL_ICEBREAKERS: &[&str] = &[
+    "Chai or coffee?",
+    "What's the best thing that happened to you this week?",
+    "If you could live in any city for a year, which one?",
+    "Mountains or beaches?",
+    "What's a skill you'd love to learn?",
+];
+
+pub fn pick_icebreaker(shared: &[String], seed: u128) -> String {
+    let lowered: Vec<String> = shared.iter().map(|s| s.to_lowercase()).collect();
+    let topical: Vec<&str> = ICEBREAKERS.iter().filter(|(t, _)| lowered.iter().any(|s| s == t)).map(|(_, q)| *q).collect();
+    if !topical.is_empty() {
+        topical[(seed % topical.len() as u128) as usize].to_string()
+    } else {
+        GENERAL_ICEBREAKERS[(seed % GENERAL_ICEBREAKERS.len() as u128) as usize].to_string()
+    }
+}
+
+fn peer_of(u: &UserRow) -> Peer {
+    Peer {
+        id: u.id,
+        nickname: u.nickname.clone().unwrap_or_else(|| "Someone".into()),
+        avatar: u.avatar.clone(),
+        interests: u.interests.clone(),
+        languages: u.languages.clone(),
+        verified: u.verified,
+        region: u.region.clone(),
+    }
+}
+
+fn shared(a: &[String], b: &[String]) -> Vec<String> {
+    a.iter().filter(|x| b.iter().any(|y| y.eq_ignore_ascii_case(x))).cloned().collect()
+}
+
+/// Create the LiveKit room, log the match and build both sides' results.
+async fn open_room(state: &AppState, me: &UserRow, other: &UserRow, mode: &str) -> AppResult<(MatchFound, MatchFound)> {
+    let room = format!("m_{}", Uuid::new_v4().simple());
+    if let Err(e) = state.rooms.create_room(&room, 2).await {
+        // LiveKit also creates rooms on first join, so carry on.
+        tracing::warn!(error = %e, "create_room failed");
+    }
+    sqlx::query("INSERT INTO match_log (room_id, user_a, user_b, mode) VALUES ($1, $2, $3, $4)")
+        .bind(&room)
+        .bind(me.id)
+        .bind(other.id)
+        .bind(mode)
+        .execute(&state.db)
+        .await?;
+    let common = shared(&me.interests, &other.interests);
+    let s = flag_subject(state, me).await?;
+    let icebreaker = if state.flags.usable(&state.db, "icebreakers", &s).await? {
+        Some(pick_icebreaker(&common, Uuid::new_v4().as_u128()))
+    } else {
+        None
+    };
+    let media = mode != "text";
+    let make = |viewer: &UserRow, peer: &UserRow| MatchFound {
+        status: "matched".into(),
+        room_id: room.clone(),
+        mode: mode.into(),
+        livekit_url: state.cfg.livekit_ws_url.clone(),
+        token: state.minter.join_token(&room, &viewer.id.to_string(), viewer.nickname.as_deref().unwrap_or("Someone"), media),
+        peer: peer_of(peer),
+        shared_interests: common.clone(),
+        icebreaker: icebreaker.clone(),
+    };
+    Ok((make(me, other), make(other, me)))
+}
+
+pub async fn join(
+    State(state): State<AppState>,
+    ActiveUser(u): ActiveUser,
+    Json(req): Json<JoinRequest>,
+) -> AppResult<Json<Value>> {
+    if u.status == "paused" {
+        return Err(AppError::forbidden(
+            "paused",
+            "Your account is paused while our safety team checks a report. This usually takes under 24 hours.",
+        ));
+    }
+    if let Some(secs) = state.cooldowns.remaining(u.id) {
+        return Err(AppError::too_many("cooldown", "Take a breath. You can match again in a moment.", Some(secs)));
+    }
+    if !state.limiter.check(&format!("join:{}", u.id), 30, Duration::from_secs(60)) {
+        return Err(AppError::too_many("slow_down", "You're matching very fast. Wait a minute.", Some(60)));
+    }
+    if let Some(0) = skips_left(&state, &u).await? {
+        return Err(AppError::too_many(
+            "out_of_skips",
+            "You've used today's skips. Watch an ad for more, go Plus, or come back tomorrow.",
+            None,
+        ));
+    }
+
+    let subject = flag_subject(&state, &u).await?;
+    let mode = req.mode.as_str();
+    match mode {
+        "text" => {}
+        "voice" => {
+            if !state.flags.usable(&state.db, "voice_chat", &subject).await? {
+                return Err(AppError::forbidden("feature_locked", "Voice chat isn't available for you yet."));
+            }
+        }
+        "video" => {
+            if !state.flags.usable(&state.db, "video_chat", &subject).await? {
+                return Err(AppError::forbidden("feature_locked", "Video chat isn't available for you yet."));
+            }
+        }
+        _ => return Err(AppError::bad_request("bad_mode", "Unknown chat mode.")),
+    }
+
+    let interest_ok = state.flags.usable(&state.db, "interest_matching", &subject).await?;
+    let filters_ok = state.flags.usable(&state.db, "region_age_filters", &subject).await?;
+    let moods_ok = state.flags.usable(&state.db, "moods", &subject).await?;
+    let f = &req.filters;
+    let boosted: (bool,) = sqlx::query_as("SELECT boost_until IS NOT NULL AND boost_until > now() FROM users WHERE id = $1")
+        .bind(u.id)
+        .fetch_one(&state.db)
+        .await?;
+
+    let ticket = Ticket {
+        user_id: u.id,
+        mode: mode.into(),
+        interests: u.interests.clone(),
+        languages: u.languages.clone(),
+        mood: if moods_ok { req.mood.clone().filter(|m| m.len() <= 40) } else { None },
+        region: u.region.clone(),
+        age: u.age(),
+        require_shared_interest: interest_ok && f.shared_interest_only,
+        want_region: if filters_ok { f.region.clone().filter(|r| !r.trim().is_empty()) } else { None },
+        want_age: match (filters_ok, f.age_min, f.age_max) {
+            (true, Some(lo), Some(hi)) if lo >= 18 && hi >= lo => Some((lo, hi)),
+            _ => None,
+        },
+        want_verified: filters_ok && f.verified_only,
+        verified: u.verified,
+        boosted: boosted.0,
+        excluded: excluded_for(&state, u.id).await?,
+    };
+
+    match state.matcher.join(ticket) {
+        JoinOutcome::Waiting => Ok(Json(json!({ "status": "waiting", "online": state.presence.online() }))),
+        JoinOutcome::Paired(peer_id) => {
+            let peer = load_user(&state, peer_id).await?;
+            let (mine, theirs) = open_room(&state, &u, &peer, mode).await?;
+            state.mailbox.put(peer_id, theirs);
+            Ok(Json(serde_json::to_value(mine).expect("json")))
+        }
+    }
+}
+
+pub async fn poll(State(state): State<AppState>, ActiveUser(u): ActiveUser) -> AppResult<Json<Value>> {
+    if let Some(found) = state.mailbox.take(u.id) {
+        return Ok(Json(serde_json::to_value(found).expect("json")));
+    }
+    match state.matcher.touch(u.id) {
+        Some(waited) => {
+            let s = flag_subject(&state, &u).await?;
+            let buddy = state.flags.view(&state.db, "ai_buddy", &s).await?;
+            let after = buddy.config.get("after_seconds").and_then(|v| v.as_u64()).unwrap_or(20);
+            Ok(Json(json!({
+                "status": "waiting",
+                "waited_secs": waited.as_secs(),
+                "online": state.presence.online(),
+                "ai_buddy_offer": buddy.on && !buddy.locked && waited.as_secs() >= after,
+            })))
+        }
+        None => Ok(Json(json!({ "status": "idle" }))),
+    }
+}
+
+pub async fn cancel(State(state): State<AppState>, ActiveUser(u): ActiveUser) -> AppResult<Json<Value>> {
+    state.matcher.cancel(u.id);
+    Ok(Json(json!({ "status": "idle" })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LeaveRequest {
+    pub room_id: String,
+    /// skip | next | report | left | peer_left
+    #[serde(default = "left")]
+    pub reason: String,
+}
+
+fn left() -> String {
+    "left".into()
+}
+
+/// End a chat. Skipping or tapping Next uses one of today's skips.
+pub async fn leave(
+    State(state): State<AppState>,
+    ActiveUser(u): ActiveUser,
+    Json(req): Json<LeaveRequest>,
+) -> AppResult<Json<Value>> {
+    let row: Option<(Uuid, Uuid, Option<chrono::DateTime<chrono::Utc>>)> =
+        sqlx::query_as("SELECT user_a, user_b, ended_at FROM match_log WHERE room_id = $1")
+            .bind(&req.room_id)
+            .fetch_optional(&state.db)
+            .await?;
+    let Some((a, b, ended)) = row else { return Err(AppError::not_found("No such chat.")) };
+    if u.id != a && u.id != b {
+        return Err(AppError::not_found("No such chat."));
+    }
+    let peer = if u.id == a { b } else { a };
+    let counts_as_skip = matches!(req.reason.as_str(), "skip" | "next");
+    if ended.is_none() {
+        sqlx::query("UPDATE match_log SET ended_at = now(), ended_by = $2, end_reason = $3 WHERE room_id = $1")
+            .bind(&req.room_id)
+            .bind(u.id)
+            .bind(&req.reason)
+            .execute(&state.db)
+            .await?;
+        if counts_as_skip && !u.is_plus() {
+            add_usage(&state, u.id, 1, 0).await?;
+        }
+        if counts_as_skip {
+            state.cooldowns.start(u.id, Duration::from_secs(state.cfg.skip_cooldown_secs));
+        }
+        state.matcher.remember_pair(u.id, peer);
+        let rooms = state.rooms.clone();
+        let room = req.room_id.clone();
+        tokio::spawn(async move {
+            if let Err(e) = rooms.delete_room(&room).await {
+                tracing::warn!(error = %e, "delete_room failed");
+            }
+        });
+    }
+    let me = load_user(&state, u.id).await?;
+    Ok(Json(json!({ "ended": true, "skips_left": skips_left(&state, &me).await? })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icebreakers_follow_shared_interests() {
+        let q = pick_icebreaker(&["Cricket".into()], 0);
+        assert!(q.contains("captain") || q.contains("cricket"));
+        let g = pick_icebreaker(&[], 1);
+        assert!(GENERAL_ICEBREAKERS.contains(&g.as_str()));
+    }
+}
