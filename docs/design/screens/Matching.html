@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Matching</title>
+
+</head>
+<body>
+
+
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#5B3DF5}a:hover{color:#3F24C9}
+@keyframes pulse{from{transform:scale(0.7);opacity:0.9}to{transform:scale(1.25);opacity:0}}
+.ring{animation:pulse 2.4s ease-out infinite}
+.ring2{animation-delay:1.2s}
+@media (prefers-reduced-motion: reduce){.ring{animation:none}}
+</style>
+
+<div style="width: 412px; height: 915px; box-sizing: border-box; padding: 20px 20px 24px; background: #FFFFFF; font-family: 'Plus Jakarta Sans', system-ui, sans-serif; color: #16131F; display: flex; flex-direction: column; gap: 20px">
+  <div style="display: flex; align-items: center; justify-content: space-between">
+    <a href="Home.html" aria-label="Cancel matching" style="width: 44px; height: 44px; border-radius: 22px; background: #F4F1FF; color: #16131F; display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></a>
+    <span style="font-size: 15px; font-weight: 700">Text chat</span>
+    <span style="width: 44px; font-size: 14px; font-weight: 700; color: #5A5568; text-align: right">0:12</span>
+  </div>
+
+  <div style="position: relative; height: 300px; display: flex; align-items: center; justify-content: center">
+    <div class="ring" style="position: absolute; width: 260px; height: 260px; border-radius: 130px; border: 3px solid #8C76FF; box-sizing: border-box; opacity: 0.35"></div>
+    <div class="ring ring2" style="position: absolute; width: 260px; height: 260px; border-radius: 130px; border: 3px solid #8C76FF; box-sizing: border-box; opacity: 0.2"></div>
+    <div style="position: absolute; width: 200px; height: 200px; border-radius: 100px; background: #F4F1FF"></div>
+    <div style="position: relative; width: 120px; height: 120px; border-radius: 60px; background: #5B3DF5; display: flex; align-items: center; justify-content: center"><svg width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="#FFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></div>
+    <div style="position: absolute; top: 34px; left: 44px; width: 44px; height: 44px; border-radius: 22px; background: #FF8A2A; display: flex; align-items: center; justify-content: center; font-weight: 800; color: #16131E">R</div>
+    <div style="position: absolute; bottom: 40px; right: 46px; width: 40px; height: 40px; border-radius: 20px; background: #0E8A5A; display: flex; align-items: center; justify-content: center; font-weight: 800; color: #FFF">A</div>
+    <div style="position: absolute; top: 60px; right: 40px; width: 34px; height: 34px; border-radius: 17px; background: #16131F; display: flex; align-items: center; justify-content: center; font-weight: 800; color: #FFFFFF; font-size: 14px">S</div>
+  </div>
+
+  <div style="display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center">
+    <h1 style="margin: 0; font-size: 24px; font-weight: 800">Finding someone for you…</h1>
+    <p style="margin: 0; font-size: 15px; color: #5A5568">Looking for Cricket and Coding fans who chat in Hindi or English</p>
+  </div>
+
+  <div style="border-radius: 20px; border: 1.5px solid #E4E0EE; padding: 16px; display: flex; flex-direction: column; gap: 12px">
+    <div style="display: flex; gap: 12px; align-items: center">
+      <div style="width: 44px; height: 44px; border-radius: 14px; background: #EAE5FF; display: flex; align-items: center; justify-content: center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#3F24C9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.6L18.5 9l-4.7 1.4L12 15l-1.8-4.6L5.5 9l4.7-1.4z"/><path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg></div>
+      <div style="flex: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 15px; font-weight: 800">It's quiet right now</span><span style="font-size: 13px; color: #5A5568">Chat with Tapri Buddy, our AI, while you wait. We'll switch you when a person joins.</span></div>
+    </div>
+    <div style="display: flex; gap: 8px">
+      <a href="Chat.html" style="flex: 1; height: 46px; border-radius: 14px; background: #5B3DF5; color: #FFF; font-size: 14px; font-weight: 700; text-decoration: none; display: flex; align-items: center; justify-content: center">Talk to AI buddy</a>
+      <button type="button" style="flex: 1; height: 46px; border-radius: 14px; border: 1.5px solid #D9D3EE; background: #FFFFFF; color: #16131F; font: 700 14px 'Plus Jakarta Sans', sans-serif">Keep waiting</button>
+    </div>
+  </div>
+
+  <div style="margin-top: auto; display: flex; flex-direction: column; gap: 6px">
+    <span style="font-size: 11px; font-weight: 700; color: #5A5568; letter-spacing: 0.06em">AD</span>
+    <div style="height: 64px; border-radius: 14px; background: #F1EFF5; display: flex; align-items: center; justify-content: center; font-size: 13px; color: #5A5568">Banner ad, 320 × 50 (hidden on Premium)</div>
+    <a href="Chat.html" style="margin-top: 6px; text-align: center; font-size: 13px; font-weight: 700">Prototype: jump to a match</a>
+  </div>
+</div>
+
+
+</body>
+</html>

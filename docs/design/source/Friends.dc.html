@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Friends</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#5B3DF5}a:hover{color:#3F24C9}
+</style>
+</helmet>
+<div style="width: 412px; height: 915px; box-sizing: border-box; background: #FFFFFF; font-family: 'Plus Jakarta Sans', system-ui, sans-serif; color: #16131F; display: flex; flex-direction: column">
+  <div style="flex: 1; padding: 20px; display: flex; flex-direction: column; gap: 16px; overflow: hidden">
+    <h1 style="margin: 0; font-size: 26px; font-weight: 800">Friends</h1>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 14px; background: #F4F1FF">
+      <button type="button" aria-pressed="true" style="height: 40px; border: 0; border-radius: 10px; background: #FFFFFF; color: #16131F; font: 800 14px 'Plus Jakarta Sans', sans-serif">Friends · 6</button>
+      <button type="button" aria-pressed="false" style="height: 40px; border: 0; border-radius: 10px; background: transparent; color: #5A5568; font: 600 14px 'Plus Jakarta Sans', sans-serif">Requests · 2</button>
+    </div>
+
+    <div style="border-radius: 18px; background: #F4F1FF; padding: 14px; display: flex; flex-direction: column; gap: 12px">
+      <div style="display: flex; gap: 12px; align-items: center">
+        <div style="width: 44px; height: 44px; border-radius: 22px; background: #0E8A5A; color: #FFF; display: flex; align-items: center; justify-content: center; font-weight: 800">A</div>
+        <div style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 800">Arjun wants to stay in touch</span><span style="font-size: 13px; color: #5A5568">You chatted about Coding today</span></div>
+      </div>
+      <div style="display: flex; gap: 8px">
+        <button type="button" style="flex: 1; height: 44px; border: 0; border-radius: 12px; background: #5B3DF5; color: #FFF; font: 700 14px 'Plus Jakarta Sans', sans-serif">Accept</button>
+        <button type="button" style="flex: 1; height: 44px; border: 1.5px solid #D9D3EE; border-radius: 12px; background: #FFFFFF; color: #16131F; font: 700 14px 'Plus Jakarta Sans', sans-serif">Not now</button>
+      </div>
+    </div>
+
+    <span style="font-size: 13px; font-weight: 700; color: #5A5568">Only friends are saved here. Chats with them still vanish after.</span>
+
+    <div style="display: flex; flex-direction: column">
+      <sc-for list="{{friends}}" as="f" hint-placeholder-count="6">
+        <div style="display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid #E4E0EE">
+          <div style="position: relative; width: 48px; height: 48px; border-radius: 24px; background: {{f.color}}; display: flex; align-items: center; justify-content: center; font-weight: 800; color: #16131E">{{f.initial}}<sc-if value="{{f.online}}" hint-placeholder-val="{{true}}"><span style="position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; border-radius: 7px; background: #0E8A5A; border: 2px solid #FFFFFF; box-sizing: border-box"></span></sc-if></div>
+          <div style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 800">{{f.name}}</span><span style="font-size: 13px; color: #5A5568">{{f.status}}</span></div>
+          <sc-if value="{{f.online}}" hint-placeholder-val="{{true}}"><a href="Chat.dc.html" style="height: 40px; padding: 0 16px; border-radius: 12px; background: #EAE5FF; color: #3F24C9; font-size: 14px; font-weight: 800; text-decoration: none; display: flex; align-items: center">Chat</a></sc-if>
+          <sc-if value="{{f.offline}}" hint-placeholder-val="{{false}}"><span style="font-size: 13px; color: #5A5568; font-weight: 600">Notify me</span></sc-if>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+
+  <nav style="display: flex; justify-content: space-around; padding: 10px 8px 16px; border-top: 1px solid #E4E0EE; background: #FFFFFF">
+    <a href="Home.dc.html" style="width: 72px; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: #5A5568; text-decoration: none"><span style="width: 56px; height: 30px; display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></span>Chat</a>
+    <a href="Rooms.dc.html" style="width: 72px; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: #5A5568; text-decoration: none"><span style="width: 56px; height: 30px; display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c2 .7 3.2 2.5 3.5 5.2"/></svg></span>Rooms</a>
+    <a href="Friends.dc.html" style="width: 72px; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; font-weight: 800; color: #5B3DF5; text-decoration: none"><span style="width: 56px; height: 30px; border-radius: 15px; background: #EAE5FF; display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-1.5a4.5 4.5 0 0 0-4.5-4.5h-5A4.5 4.5 0 0 0 2 19.5V21"/><circle cx="9" cy="7.5" r="4"/><path d="M19 8v6M22 11h-6"/></svg></span>Friends</a>
+    <a href="Profile.dc.html" style="width: 72px; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: #5A5568; text-decoration: none"><span style="width: 56px; height: 30px; display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-1.5A4.5 4.5 0 0 0 15.5 15h-7A4.5 4.5 0 0 0 4 19.5V21"/><circle cx="12" cy="7.5" r="4"/></svg></span>Me</a>
+  </nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":412,"height":915}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const list = [
+      { name: 'Riya', status: 'Online · Cricket, Music', online: true, color: '#FF8A2A' },
+      { name: 'Kabir', status: 'Online · Gaming', online: true, color: '#8C76FF' },
+      { name: 'Meera', status: 'Seen 2 h ago', online: false, color: '#F4B8C8' },
+      { name: 'Dev', status: 'Seen yesterday', online: false, color: '#9ED8C2' },
+      { name: 'Sana', status: 'Online · Books', online: true, color: '#FFD36E' },
+      { name: 'Ishaan', status: 'Seen 3 days ago', online: false, color: '#B9D4FF' }
+    ];
+    return { friends: list.map((f) => ({ ...f, initial: f.name[0], offline: !f.online })) };
+  }
+}
+</script>
+</body>
+</html>

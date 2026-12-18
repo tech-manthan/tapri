@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Chat dark</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#6D52FF}a:hover{color:#B9A9FF}
+</style>
+</helmet>
+<div style="width: 412px; height: 915px; box-sizing: border-box; background: #0F0D16; font-family: 'Plus Jakarta Sans', system-ui, sans-serif; color: #F3F1FA; display: flex; flex-direction: column">
+  <div style="padding: 14px 16px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid #2E2A3D">
+    <a href="Home.dc.html" aria-label="Leave chat" style="width: 44px; height: 44px; border-radius: 22px; color: #F3F1FA; display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></a>
+    <div style="width: 44px; height: 44px; border-radius: 22px; background: #FF9D4D; display: flex; align-items: center; justify-content: center; font-weight: 800; color: #16131E">R</div>
+    <div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+      <span style="font-size: 16px; font-weight: 800; display: flex; align-items: center; gap: 5px">Riya, Pune <svg width="15" height="15" viewBox="0 0 24 24" role="img" aria-label="Verified"><circle cx="12" cy="12" r="10" fill="#6D52FF"/><path d="M7.5 12.5l3 3 6-6.5" fill="none" stroke="#FFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+      <span style="font-size: 12px; color: #5BE3A8; font-weight: 700">Online · likes Cricket, Music</span>
+    </div>
+    <button type="button" aria-label="Add friend" style="width: 44px; height: 44px; border: 0; border-radius: 22px; background: #1C1928; color: #B9A9FF; display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-1.5a4.5 4.5 0 0 0-4.5-4.5h-5A4.5 4.5 0 0 0 2 19.5V21"/><circle cx="9" cy="7.5" r="4"/><path d="M19 8v6M22 11h-6"/></svg></button>
+    <a href="Report.dc.html" aria-label="Report or block" style="width: 44px; height: 44px; border-radius: 22px; background: #3A1A1C; color: #FF8A8E; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 22V4M5 4h12l-2 4 2 4H5"/></svg></a>
+  </div>
+
+  <div style="flex: 1; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; overflow: hidden">
+    <div style="align-self: center; padding: 6px 12px; border-radius: 999px; background: #2A2638; color: #ABA6BD; font-size: 12px; font-weight: 600">This chat isn't saved. Be kind.</div>
+    <div style="align-self: center; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 16px; border: 1.5px dashed #3A3550; font-size: 13px; font-weight: 600; color: #B9A9FF">Icebreaker: Kohli or Rohit, who's the better captain?</div>
+    <sc-for list="{{messages}}" as="m" hint-placeholder-count="6">
+      <sc-if value="{{m.mine}}" hint-placeholder-val="{{false}}">
+        <div style="align-self: flex-end; max-width: 270px; padding: 11px 14px; border-radius: 18px 18px 6px 18px; background: #6D52FF; color: #FFF; font-size: 15px; line-height: 1.4">{{m.text}}</div>
+      </sc-if>
+      <sc-if value="{{m.theirs}}" hint-placeholder-val="{{true}}">
+        <div style="align-self: flex-start; max-width: 270px; padding: 11px 14px; border-radius: 18px 18px 18px 6px; background: #1C1928; font-size: 15px; line-height: 1.4">{{m.text}}</div>
+      </sc-if>
+    </sc-for>
+    <div style="align-self: flex-start; display: flex; gap: 4px; padding: 12px 14px; border-radius: 18px; background: #1C1928" aria-label="Riya is typing"><span style="width: 7px; height: 7px; border-radius: 4px; background: #8C76FF"></span><span style="width: 7px; height: 7px; border-radius: 4px; background: #8C76FF"></span><span style="width: 7px; height: 7px; border-radius: 4px; background: #8C76FF"></span></div>
+  </div>
+
+  <div style="padding: 10px 16px; display: flex; gap: 8px; align-items: center">
+    <a href="Coins.dc.html" aria-label="Send a gift" style="width: 48px; height: 48px; border-radius: 24px; background: #3A2614; color: #FFB27A; display: flex; align-items: center; justify-content: center; flex: none"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13M5 12v9h14v-9M12 8C10 4 6 4 7 7c.5 1 5 1 5 1zM12 8c2-4 6-4 5-1-.5 1-5 1-5 1z"/></svg></a>
+    <input aria-label="Message" placeholder="Say something nice" value="{{draft}}" onChange="{{onType}}" style="flex: 1; min-width: 0; height: 48px; box-sizing: border-box; border: 1.5px solid #2E2A3D; border-radius: 24px; padding: 0 16px; font: 500 15px 'Plus Jakarta Sans', sans-serif; color: #F3F1FA; background: #0F0D16">
+    <button type="button" aria-label="Send" onClick="{{send}}" style="width: 48px; height: 48px; border: 0; border-radius: 24px; background: #6D52FF; color: #FFF; display: flex; align-items: center; justify-content: center; flex: none"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg></button>
+  </div>
+
+  <div style="padding: 6px 16px 18px; display: flex; gap: 10px">
+    <a href="Matching.dc.html" style="flex: 1; height: 52px; border-radius: 16px; border: 1.5px solid #3A3550; color: #F3F1FA; font-size: 16px; font-weight: 700; text-decoration: none; display: flex; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box">Skip <span style="font-size: 12px; color: #ABA6BD; font-weight: 600">7 left</span></a>
+    <a href="Matching.dc.html" style="flex: 1.4; height: 52px; border-radius: 16px; background: #F3F1FA; color: #0F0D16; font-size: 16px; font-weight: 800; text-decoration: none; display: flex; align-items: center; justify-content: center; gap: 8px">Next person <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":412,"height":915}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = {
+      draft: '',
+      messages: [
+        { mine: false, text: 'Hiii! Cricket fan too?' },
+        { mine: true, text: 'Obviously! Watching the match tonight?' },
+        { mine: false, text: 'Haan, with chai and samosa. Where are you from?' },
+        { mine: true, text: 'Indore. You?' },
+        { mine: false, text: 'Pune! Are you a coder too, or just a Bollywood person?' },
+        { mine: true, text: 'Both, I write code to Arijit songs' }
+      ]
+    };
+  }
+  renderVals() {
+    const messages = this.state.messages.map((m) => ({ ...m, theirs: !m.mine }));
+    return {
+      messages,
+      draft: this.state.draft,
+      onType: (e) => this.setState({ draft: e.target.value }),
+      send: () => {
+        const t = (this.state.draft || '').trim();
+        if (!t) return;
+        this.setState({ draft: '', messages: [...this.state.messages, { mine: true, text: t }].slice(-7) });
+      }
+    };
+  }
+}
+</script>
+</body>
+</html>

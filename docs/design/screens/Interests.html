@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Interests and languages</title>
+
+</head>
+<body>
+
+
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#5B3DF5}a:hover{color:#3F24C9}
+</style>
+
+<div style="width: 412px; height: 915px; box-sizing: border-box; padding: 24px 24px 32px; background: #FFFFFF; font-family: 'Plus Jakarta Sans', system-ui, sans-serif; color: #16131F; display: flex; flex-direction: column; gap: 22px">
+  <div style="display: flex; align-items: center; gap: 12px">
+    <a href="Verify.html" aria-label="Back" style="width: 44px; height: 44px; border-radius: 22px; background: #F4F1FF; color: #16131F; display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></a>
+    <div style="flex: 1; display: flex; gap: 6px"><div style="flex: 1; height: 6px; border-radius: 3px; background: #5B3DF5"></div><div style="flex: 1; height: 6px; border-radius: 3px; background: #5B3DF5"></div><div style="flex: 1; height: 6px; border-radius: 3px; background: #5B3DF5"></div></div>
+    <span style="font-size: 13px; font-weight: 600; color: #5A5568">3 of 3</span>
+  </div>
+
+  <div style="display: flex; flex-direction: column; gap: 8px">
+    <h1 style="margin: 0; font-size: 28px; font-weight: 800; letter-spacing: -0.02em">What are you into?</h1>
+    <p style="margin: 0; font-size: 15px; line-height: 1.5; color: #5A5568">Pick at least 3. We match you with people who share them.</p>
+  </div>
+
+  <label style="display: flex; flex-direction: column; gap: 8px; font-size: 13px; font-weight: 700; color: #5A5568">Nickname (not your real name)
+    <input type="text" value="ChaiCoder" style="height: 52px; box-sizing: border-box; border: 1.5px solid #E4E0EE; border-radius: 14px; padding: 0 16px; font: 600 16px 'Plus Jakarta Sans', sans-serif; color: #16131F">
+  </label>
+
+  <div style="display: flex; flex-direction: column; gap: 10px">
+    <div style="display: flex; justify-content: space-between"><span style="font-size: 13px; font-weight: 700; color: #5A5568">Interests</span><span style="font-size: 13px; font-weight: 700; color: #3F24C9">{{pickedCount}} picked</span></div>
+    <div style="display: flex; flex-wrap: wrap; gap: 8px">
+      <sc-for list="{{interests}}" as="it" hint-placeholder-count="14">
+        <sc-if value="{{it.on}}" hint-placeholder-val="{{true}}">
+          <button type="button" onClick="{{it.toggle}}" aria-pressed="true" style="height: 40px; padding: 0 14px; border: 0; border-radius: 999px; background: #5B3DF5; color: #FFFFFF; font: 600 14px 'Plus Jakarta Sans', sans-serif">{{it.label}}</button>
+        </sc-if>
+        <sc-if value="{{it.off}}" hint-placeholder-val="{{false}}">
+          <button type="button" onClick="{{it.toggle}}" aria-pressed="false" style="height: 40px; padding: 0 14px; border: 0; border-radius: 999px; background: #F4F1FF; color: #3F24C9; font: 600 14px 'Plus Jakarta Sans', sans-serif">{{it.label}}</button>
+        </sc-if>
+      </sc-for>
+    </div>
+  </div>
+
+  <div style="display: flex; flex-direction: column; gap: 10px">
+    <span style="font-size: 13px; font-weight: 700; color: #5A5568">Languages you chat in</span>
+    <div style="display: flex; flex-wrap: wrap; gap: 8px">
+      <span style="height: 40px; padding: 0 14px; border-radius: 999px; border: 1.5px solid #5B3DF5; color: #3F24C9; font-size: 14px; font-weight: 700; display: flex; align-items: center; box-sizing: border-box">Hindi</span>
+      <span style="height: 40px; padding: 0 14px; border-radius: 999px; border: 1.5px solid #5B3DF5; color: #3F24C9; font-size: 14px; font-weight: 700; display: flex; align-items: center; box-sizing: border-box">English</span>
+      <span style="height: 40px; padding: 0 14px; border-radius: 999px; border: 1.5px solid #E4E0EE; color: #5A5568; font-size: 14px; font-weight: 600; display: flex; align-items: center; box-sizing: border-box">Marathi</span>
+      <span style="height: 40px; padding: 0 14px; border-radius: 999px; border: 1.5px solid #E4E0EE; color: #5A5568; font-size: 14px; font-weight: 600; display: flex; align-items: center; box-sizing: border-box">Tamil</span>
+      <span style="height: 40px; padding: 0 14px; border-radius: 999px; border: 1.5px solid #E4E0EE; color: #5A5568; font-size: 14px; font-weight: 600; display: flex; align-items: center; box-sizing: border-box">Bengali</span>
+      <span style="height: 40px; padding: 0 14px; border-radius: 999px; border: 1.5px solid #E4E0EE; color: #5A5568; font-size: 14px; font-weight: 600; display: flex; align-items: center; box-sizing: border-box">+ More</span>
+    </div>
+  </div>
+
+  <div style="margin-top: auto">
+    <a href="Home.html" style="height: 56px; border-radius: 16px; background: #5B3DF5; color: #FFFFFF; font-size: 17px; font-weight: 700; text-decoration: none; display: flex; align-items: center; justify-content: center">Done, take me in</a>
+  </div>
+</div>
+
+
+</body>
+</html>

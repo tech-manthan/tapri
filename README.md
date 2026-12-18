@@ -10,6 +10,9 @@ app/      Flutter app (Android first)
 server/   Rust server: sign-in, matching, LiveKit tokens, feature flags,
           reports and bans, admin dashboard, account deletion and grievance pages
 deploy/   docker-compose for LiveKit + Postgres + Redis + server
+docs/     plan.md (the full product plan), design/ (mobile screens: open
+          docs/design/index.html), brand/ (logo options; chosen:
+          3-chai-from-above, see docs/brand/CHOSEN.md)
 ```
 
 ## Run locally

@@ -1,0 +1,33 @@
+{"v":3,"createdOnFiles":{"v":1,"at":"2026-12-18T20:10:13Z"},"title":"Random chat app mobile design","launch":{"view":"canvas"},"pages":[],
+"boards":{
+"Main.dc.html":{"x":0,"y":0,"w":1440,"h":980,"title":"Design system (light and dark)"},
+"Welcome.dc.html":{"x":0,"y":1360,"w":412,"h":915,"title":"1 Welcome","is_interactive":true},
+"SignUp.dc.html":{"x":492,"y":1360,"w":412,"h":915,"title":"2 Sign up, OTP and 18+ check","is_interactive":true},
+"Verify.dc.html":{"x":984,"y":1360,"w":412,"h":915,"title":"3 Verified profile (selfie)","is_interactive":true},
+"Interests.dc.html":{"x":1476,"y":1360,"w":412,"h":915,"title":"4 Interests and languages","is_interactive":true},
+"Home.dc.html":{"x":1968,"y":1360,"w":412,"h":915,"title":"5 Home","is_interactive":true},
+"HomeDark.dc.html":{"x":2460,"y":1360,"w":412,"h":915,"title":"5b Home (dark)"},
+"Matching.dc.html":{"x":0,"y":2655,"w":412,"h":915,"title":"6 Matching, with AI buddy fallback","is_interactive":true},
+"Chat.dc.html":{"x":492,"y":2655,"w":412,"h":915,"title":"7 Chat with Skip and Next","is_interactive":true},
+"Report.dc.html":{"x":984,"y":2655,"w":412,"h":915,"title":"8 Report and block sheet","is_interactive":true},
+"ChatDark.dc.html":{"x":1476,"y":2655,"w":412,"h":915,"title":"7b Chat (dark)"},
+"Filters.dc.html":{"x":1968,"y":2655,"w":412,"h":915,"title":"9 Match filters","is_interactive":true},
+"Premium.dc.html":{"x":0,"y":3950,"w":412,"h":915,"title":"10 Premium"},
+"Coins.dc.html":{"x":492,"y":3950,"w":412,"h":915,"title":"11 Coins and gifts"},
+"VoiceCall.dc.html":{"x":984,"y":3950,"w":412,"h":915,"title":"12 Voice call (flag)"},
+"VideoCall.dc.html":{"x":1476,"y":3950,"w":412,"h":915,"title":"13 Video call (flag)"},
+"Friends.dc.html":{"x":0,"y":5245,"w":412,"h":915,"title":"14 Friends"},
+"Rooms.dc.html":{"x":492,"y":5245,"w":412,"h":915,"title":"15 Group rooms (flag)"},
+"Profile.dc.html":{"x":984,"y":5245,"w":412,"h":915,"title":"16 Profile and settings"},
+"Admin.dc.html":{"x":0,"y":6540,"w":1280,"h":900,"title":"17 Admin dashboard"}
+},
+"order":["Main.dc.html","Welcome.dc.html","SignUp.dc.html","Verify.dc.html","Interests.dc.html","Home.dc.html","HomeDark.dc.html","Matching.dc.html","Chat.dc.html","Report.dc.html","ChatDark.dc.html","Filters.dc.html","Premium.dc.html","Coins.dc.html","VoiceCall.dc.html","VideoCall.dc.html","Friends.dc.html","Rooms.dc.html","Profile.dc.html","Admin.dc.html"],
+"notes":{
+"t1":{"x":0,"y":1060,"text":"Sign up and home","kind":"title1","maxW":2872},
+"t2":{"x":0,"y":2355,"text":"Matching and chat","kind":"title1","maxW":2380},
+"t3":{"x":0,"y":3650,"text":"Paid features and calls","kind":"title1","maxW":1888},
+"t4":{"x":0,"y":4945,"text":"Friends, rooms and profile","kind":"title1","maxW":1396},
+"t5":{"x":0,"y":6240,"text":"Admin","kind":"title1","maxW":1280},
+"n1":{"x":1540,"y":0,"w":360,"text":"Tapri is a working name. Android first (412 x 915 frames). Verified profile and interest matching are in the flow so the iPhone version can pass App Store review. Voice, video, rooms and gifts sit behind feature flags.","fill":"blue"}
+},
+"designSystems":[]}

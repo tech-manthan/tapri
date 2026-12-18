@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Report and block</title>
+
+</head>
+<body>
+
+
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#5B3DF5}a:hover{color:#3F24C9}
+</style>
+
+<div style="position: relative; width: 412px; height: 915px; box-sizing: border-box; background: #FFFFFF; font-family: 'Plus Jakarta Sans', system-ui, sans-serif; color: #16131F; overflow: hidden">
+  <div aria-hidden="true" style="padding: 20px 16px; display: flex; flex-direction: column; gap: 12px">
+    <div style="display: flex; align-items: center; gap: 10px"><div style="width: 44px; height: 44px; border-radius: 22px; background: #FF8A2A"></div><div style="font-size: 16px; font-weight: 800">Riya, Pune</div></div>
+    <div style="align-self: flex-start; padding: 11px 14px; border-radius: 18px; background: #F4F1FF; font-size: 15px">Hiii! Cricket fan too?</div>
+    <div style="align-self: flex-end; padding: 11px 14px; border-radius: 18px; background: #5B3DF5; color: #FFF; font-size: 15px">Obviously!</div>
+  </div>
+  <div style="position: absolute; inset: 0; background: rgba(15, 13, 22, 0.55)"></div>
+
+  <div role="dialog" aria-label="Report Riya" style="position: absolute; left: 0; right: 0; bottom: 0; background: #FFFFFF; border-radius: 28px 28px 0 0; padding: 12px 20px 24px; display: flex; flex-direction: column; gap: 16px">
+    <div style="align-self: center; width: 44px; height: 5px; border-radius: 3px; background: #D9D3EE"></div>
+    <div style="display: flex; flex-direction: column; gap: 6px">
+      <h1 style="margin: 0; font-size: 22px; font-weight: 800">What went wrong?</h1>
+      <p style="margin: 0; font-size: 14px; color: #5A5568">Riya won't know you reported them. Our safety team checks every report.</p>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <sc-for list="{{reasons}}" as="r" hint-placeholder-count="5">
+        <button type="button" onClick="{{r.pick}}" aria-pressed="{{r.pressed}}" style="height: 52px; padding: 0 14px; border-radius: 14px; border: {{r.border}}; background: {{r.bg}}; display: flex; align-items: center; gap: 12px; font: 600 15px 'Plus Jakarta Sans', sans-serif; color: #16131F; text-align: left">
+          <span style="width: 20px; height: 20px; border-radius: 10px; border: {{r.dotBorder}}; box-sizing: border-box; flex: none"></span>{{r.label}}
+        </button>
+      </sc-for>
+    </div>
+    <label style="display: flex; gap: 12px; align-items: center; font-size: 15px; font-weight: 600">
+      <input type="checkbox" checked style="width: 22px; height: 22px; margin: 0; accent-color: #D2353B">
+      Also block Riya, so you never match again
+    </label>
+    <div style="display: flex; flex-direction: column; gap: 10px">
+      <a href="Matching.html" style="height: 54px; border-radius: 16px; background: #D2353B; color: #FFF; font-size: 16px; font-weight: 800; text-decoration: none; display: flex; align-items: center; justify-content: center">Report and leave chat</a>
+      <a href="Chat.html" style="height: 46px; border-radius: 16px; color: #16131F; font-size: 15px; font-weight: 700; text-decoration: none; display: flex; align-items: center; justify-content: center">Cancel</a>
+    </div>
+    <p style="margin: 0; text-align: center; font-size: 12px; color: #5A5568">The last 20 messages are sent with your report, only for review.</p>
+  </div>
+</div>
+
+
+</body>
+</html>

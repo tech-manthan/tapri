@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Group rooms</title>
+
+</head>
+<body>
+
+
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#5B3DF5}a:hover{color:#3F24C9}
+</style>
+
+<div style="width: 412px; height: 915px; box-sizing: border-box; background: #FFFFFF; font-family: 'Plus Jakarta Sans', system-ui, sans-serif; color: #16131F; display: flex; flex-direction: column">
+  <div style="flex: 1; padding: 20px; display: flex; flex-direction: column; gap: 16px; overflow: hidden">
+    <div style="display: flex; align-items: center; justify-content: space-between">
+      <h1 style="margin: 0; font-size: 26px; font-weight: 800">Rooms</h1>
+      <button type="button" style="height: 40px; padding: 0 14px; border: 0; border-radius: 12px; background: #16131F; color: #FFFFFF; font: 700 14px 'Plus Jakarta Sans', sans-serif">+ Create room</button>
+    </div>
+
+    <div style="border-radius: 22px; background: #5B3DF5; color: #FFF; padding: 18px; display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; align-items: center; gap: 8px"><span style="padding: 4px 10px; border-radius: 8px; background: #D2353B; font-size: 12px; font-weight: 800">LIVE</span><span style="font-size: 13px; font-weight: 600">Event · ends 9:00 PM</span></div>
+      <span style="font-size: 20px; font-weight: 800">Sunday cricket adda</span>
+      <div style="display: flex; align-items: center; justify-content: space-between"><span style="font-size: 14px; font-weight: 600">142 people inside · voice</span><a href="VoiceCall.html" style="height: 40px; padding: 0 16px; border-radius: 12px; background: #FFFFFF; color: #3F24C9; font-size: 14px; font-weight: 800; text-decoration: none; display: flex; align-items: center">Join</a></div>
+    </div>
+
+    <div style="display: flex; gap: 8px">
+      <span style="padding: 8px 14px; border-radius: 999px; background: #16131F; color: #FFFFFF; font-size: 13px; font-weight: 700">For you</span>
+      <span style="padding: 8px 14px; border-radius: 999px; background: #F4F1FF; color: #3F24C9; font-size: 13px; font-weight: 600">Voice</span>
+      <span style="padding: 8px 14px; border-radius: 999px; background: #F4F1FF; color: #3F24C9; font-size: 13px; font-weight: 600">Text</span>
+      <span style="padding: 8px 14px; border-radius: 999px; background: #F4F1FF; color: #3F24C9; font-size: 13px; font-weight: 600">Hosted</span>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 10px">
+      <sc-for list="{{rooms}}" as="r" hint-placeholder-count="4">
+        <div style="border-radius: 18px; border: 1.5px solid #E4E0EE; padding: 14px; display: flex; align-items: center; gap: 12px">
+          <div style="width: 48px; height: 48px; border-radius: 14px; background: {{r.tint}}; display: flex; align-items: center; justify-content: center; font-size: 18px; font-weight: 800; color: #16131E">{{r.initial}}</div>
+          <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+            <span style="font-size: 15px; font-weight: 800">{{r.name}}</span>
+            <span style="font-size: 13px; color: #5A5568">{{r.meta}}</span>
+          </div>
+          <a href="Chat.html" style="height: 40px; padding: 0 14px; border-radius: 12px; background: #EAE5FF; color: #3F24C9; font-size: 14px; font-weight: 800; text-decoration: none; display: flex; align-items: center">{{r.cta}}</a>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+  <nav style="display: flex; justify-content: space-around; padding: 10px 8px 16px; border-top: 1px solid #E4E0EE; background: #FFFFFF">
+    <a href="Home.html" style="width: 72px; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: #5A5568; text-decoration: none"><span style="width: 56px; height: 30px; display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></span>Chat</a>
+    <a href="Rooms.html" style="width: 72px; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; font-weight: 800; color: #5B3DF5; text-decoration: none"><span style="width: 56px; height: 30px; border-radius: 15px; background: #EAE5FF; display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c2 .7 3.2 2.5 3.5 5.2"/></svg></span>Rooms</a>
+    <a href="Friends.html" style="width: 72px; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: #5A5568; text-decoration: none"><span style="width: 56px; height: 30px; display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-1.5a4.5 4.5 0 0 0-4.5-4.5h-5A4.5 4.5 0 0 0 2 19.5V21"/><circle cx="9" cy="7.5" r="4"/><path d="M19 8v6M22 11h-6"/></svg></span>Friends</a>
+    <a href="Profile.html" style="width: 72px; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: #5A5568; text-decoration: none"><span style="width: 56px; height: 30px; display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-1.5A4.5 4.5 0 0 0 15.5 15h-7A4.5 4.5 0 0 0 4 19.5V21"/><circle cx="12" cy="7.5" r="4"/></svg></span>Me</a>
+  </nav>
+</div>
+
+
+</body>
+</html>

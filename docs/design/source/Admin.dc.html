@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Admin dashboard</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.tg{width:44px;height:26px;border-radius:999px;border:0;padding:3px;display:flex;cursor:pointer;transition:background .15s}
+.tg span{width:20px;height:20px;border-radius:50%;background:#FFFFFF;transition:transform .15s}
+@media (prefers-reduced-motion: reduce){.tg,.tg span{transition:none}}
+</style>
+</helmet>
+<div style="width: 1280px; height: 900px; box-sizing: border-box; background: #F4F1FF; font-family: 'Plus Jakarta Sans', system-ui, sans-serif; color: #16131F; display: flex">
+  <aside style="width: 220px; background: #16131F; color: #FFFFFF; padding: 24px 16px; display: flex; flex-direction: column; gap: 6px">
+    <div style="display: flex; align-items: center; gap: 10px; padding: 0 8px 20px">
+      <span style="width: 34px; height: 34px; border-radius: 10px; background: #5B3DF5; display: flex; align-items: center; justify-content: center; font-weight: 800">T</span>
+      <span style="font-size: 18px; font-weight: 800">Tapri admin</span>
+    </div>
+    <span style="padding: 10px 12px; border-radius: 10px; background: #2A2638; font-size: 14px; font-weight: 700">Overview</span>
+    <span style="padding: 10px 12px; font-size: 14px; font-weight: 600; color: #C9C4D9">Reports queue</span>
+    <span style="padding: 10px 12px; font-size: 14px; font-weight: 600; color: #C9C4D9">Feature flags</span>
+    <span style="padding: 10px 12px; font-size: 14px; font-weight: 600; color: #C9C4D9">Bans and appeals</span>
+    <span style="padding: 10px 12px; font-size: 14px; font-weight: 600; color: #C9C4D9">Revenue</span>
+    <span style="padding: 10px 12px; font-size: 14px; font-weight: 600; color: #C9C4D9">Grievance officer</span>
+  </aside>
+
+  <main style="flex: 1; padding: 28px 32px; display: flex; flex-direction: column; gap: 20px; overflow: hidden">
+    <div style="display: flex; align-items: center; justify-content: space-between">
+      <div style="display: flex; flex-direction: column; gap: 4px">
+        <h1 style="margin: 0; font-size: 26px; font-weight: 800">Today</h1>
+        <span style="font-size: 14px; color: #5A5568">Example numbers for the design only</span>
+      </div>
+      <span style="padding: 8px 14px; border-radius: 999px; background: #E3F6EE; color: #0B6E48; font-size: 13px; font-weight: 700">All servers healthy</span>
+    </div>
+
+    <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px">
+      <sc-for list="{{tiles}}" item="t" hint-placeholder-count="4">
+        <div style="background: #FFFFFF; border: 1px solid #E4E0EE; border-radius: 18px; padding: 18px; display: flex; flex-direction: column; gap: 6px">
+          <span style="font-size: 13px; font-weight: 600; color: #5A5568">{{t.label}}</span>
+          <span style="font-size: 28px; font-weight: 800">{{t.value}}</span>
+          <span style="font-size: 13px; font-weight: 600; color: #0B6E48">{{t.delta}}</span>
+        </div>
+      </sc-for>
+    </div>
+
+    <div style="display: grid; grid-template-columns: 1.35fr 1fr; gap: 20px; flex: 1; min-height: 0">
+      <section style="background: #FFFFFF; border: 1px solid #E4E0EE; border-radius: 18px; padding: 20px; display: flex; flex-direction: column; gap: 12px; min-height: 0">
+        <div style="display: flex; align-items: center; justify-content: space-between">
+          <h2 style="margin: 0; font-size: 18px; font-weight: 800">Reports queue</h2>
+          <span style="padding: 4px 10px; border-radius: 8px; background: #FCEBEC; color: #B3262C; font-size: 12px; font-weight: 800">{{openCount}} open</span>
+        </div>
+        <span style="font-size: 13px; color: #5A5568">Each report carries only the last 20 messages. They are deleted once the report is closed.</span>
+        <sc-for list="{{reports}}" item="r" hint-placeholder-count="5">
+          <div style="display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 14px; background: #F4F1FF">
+            <span style="width: 10px; height: 10px; border-radius: 50%; background: {{r.dot}}; flex: none"></span>
+            <div style="flex: 1; display: flex; flex-direction: column; gap: 2px">
+              <span style="font-size: 14px; font-weight: 700">{{r.reason}}</span>
+              <span style="font-size: 12px; color: #5A5568">{{r.meta}}</span>
+            </div>
+            <span style="font-size: 13px; font-weight: 700; color: #5A5568">{{r.status}}</span>
+            <button type="button" onClick="{{r.review}}" style="height: 36px; padding: 0 14px; border: 0; border-radius: 10px; background: #16131F; color: #FFFFFF; font: 700 13px 'Plus Jakarta Sans', sans-serif; cursor: pointer">{{r.cta}}</button>
+          </div>
+        </sc-for>
+      </section>
+
+      <section style="background: #FFFFFF; border: 1px solid #E4E0EE; border-radius: 18px; padding: 20px; display: flex; flex-direction: column; gap: 10px; min-height: 0">
+        <div style="display: flex; align-items: center; justify-content: space-between">
+          <h2 style="margin: 0; font-size: 18px; font-weight: 800">Feature flags</h2>
+          <span style="font-size: 13px; font-weight: 700; color: #3F24C9">{{onCount}} on</span>
+        </div>
+        <sc-for list="{{flags}}" item="f" hint-placeholder-count="8">
+          <div style="display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid #F1EFF5">
+            <div style="flex: 1; display: flex; flex-direction: column; gap: 2px">
+              <span style="font-size: 14px; font-weight: 700">{{f.name}}</span>
+              <span style="font-size: 12px; color: #5A5568">{{f.note}}</span>
+            </div>
+            <button type="button" class="tg" aria-label="{{f.aria}}" aria-pressed="{{f.pressed}}" onClick="{{f.toggle}}" style="background: {{f.track}}; justify-content: {{f.side}}"><span></span></button>
+          </div>
+        </sc-for>
+      </section>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":900}}'>
+class Component extends DCLogic {
+  state = {
+    flags: { voice: true, video: false, rooms: true, gifts: true, ai: true, translate: false, events: false, karma: true },
+    done: {}
+  };
+  toggle(k) { this.setState({ flags: { ...this.state.flags, [k]: !this.state.flags[k] } }); }
+  review(i) { this.setState({ done: { ...this.state.done, [i]: true } }); }
+  renderVals() {
+    const tiles = [
+      { label: 'People online now', value: '3,412', delta: '+12% on yesterday' },
+      { label: 'Chats started', value: '48,190', delta: '+8% on yesterday' },
+      { label: 'Ad income', value: '₹21,400', delta: '+5% on yesterday' },
+      { label: 'Premium and coins', value: '₹38,900', delta: '+14% on yesterday' }
+    ];
+    const raw = [
+      { reason: 'Nudity on video', meta: 'Auto-flagged · 2 min ago · user #88213', dot: '#D2353B' },
+      { reason: 'Harassment', meta: '3 reports · 6 min ago · user #40551', dot: '#D2353B' },
+      { reason: 'Looks under 18', meta: '1 report · 11 min ago · user #77102', dot: '#FF8A2A' },
+      { reason: 'Spam or selling', meta: '5 reports · 18 min ago · user #12930', dot: '#FF8A2A' },
+      { reason: 'Hate speech', meta: '1 report · 25 min ago · user #65004', dot: '#D2353B' }
+    ];
+    const reports = raw.map((r, i) => {
+      const d = !!this.state.done[i];
+      return { ...r, status: d ? 'Banned' : 'Open', cta: d ? 'Undo' : 'Review', review: () => this.setState({ done: { ...this.state.done, [i]: !d } }) };
+    });
+    const names = [
+      ['voice', 'Voice calls', 'Free minutes, then coins'],
+      ['video', 'Video calls', 'Starts blurred, Premium'],
+      ['rooms', 'Group rooms', 'Up to 10 people'],
+      ['gifts', 'Gifts and coins', 'In-chat gifts'],
+      ['ai', 'AI buddy fallback', 'When no match in 20s'],
+      ['translate', 'Live translate', 'Hindi and English'],
+      ['events', 'Live events', 'Hosted rooms'],
+      ['karma', 'Karma score', 'Kind chatters match first']
+    ];
+    const flags = names.map(([k, name, note]) => {
+      const on = !!this.state.flags[k];
+      return { name, note, pressed: on ? 'true' : 'false', aria: name + (on ? ' on' : ' off'), track: on ? '#5B3DF5' : '#D9D3EE', side: on ? 'flex-end' : 'flex-start', toggle: () => this.toggle(k) };
+    });
+    return {
+      tiles, reports, flags,
+      openCount: reports.filter((r) => r.status === 'Open').length,
+      onCount: flags.filter((f) => f.pressed === 'true').length
+    };
+  }
+}
+</script>
+</body>
+</html>
