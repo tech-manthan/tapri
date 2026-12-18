@@ -23,6 +23,7 @@ class FakeServer {
       if (!dobSet) 'date_of_birth',
       if (nickname == null) 'nickname',
       if (interests.length < 3) 'interests',
+      if (!rules) 'rules',
     ];
     return {
       'id': 'me-1',
@@ -30,13 +31,13 @@ class FakeServer {
       'avatar': avatar,
       'interests': interests,
       'languages': ['Hindi'],
-      'status': 'active',
       'karma': 100,
       'coins': 0,
       'plus': false,
       'verified': false,
       'missing': missing,
       'profile_complete': missing.isEmpty,
+      'status': missing.isEmpty ? 'active' : 'pending',
       'rules_accepted': rules,
     };
   }

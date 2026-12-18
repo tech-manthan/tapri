@@ -20,8 +20,23 @@ pub async fn load_user(state: &AppState, id: Uuid) -> AppResult<UserRow> {
         .ok_or_else(|| AppError::not_found("No such user."))
 }
 
+/// What sign-up still needs. The app reads this to pick the next screen.
+pub fn missing_parts(state: &AppState, u: &UserRow) -> Vec<&'static str> {
+    [
+        u.birth_year.is_none().then_some("date_of_birth"),
+        u.nickname.is_none().then_some("nickname"),
+        (u.interests.len() < 3).then_some("interests"),
+        u.languages.is_empty().then_some("languages"),
+        (u.rules_version.unwrap_or(0) < state.cfg.rules_version).then_some("rules"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 pub fn me_view(state: &AppState, u: &UserRow) -> Value {
     json!({
+        "missing": missing_parts(state, u),
         "id": u.id,
         "nickname": u.nickname,
         "avatar": u.avatar,
@@ -168,9 +183,7 @@ pub async fn put_profile(
             sqlx::query("UPDATE users SET status = 'active' WHERE id = $1").bind(u.id).execute(&mut *tx).await?;
         }
         tx.commit().await?;
-        let mut me = me_json(&state, u.id).await?;
-        me["missing"] = json!(missing);
-        return Ok(Json(me));
+        return Ok(Json(me_json(&state, u.id).await?));
     }
     tx.commit().await?;
     Ok(Json(me_json(&state, u.id).await?))

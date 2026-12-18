@@ -75,6 +75,6 @@ void main() {
 
   test('report payload labels sides', () {
     final m = ChatMessage(id: '1', mine: true, text: 'hi', at: DateTime.utc(2026));
-    expect(m.toReportJson(), {'from': 'me', 'text': 'hi', 'at': '2026-01-01T00:00:00.000Z'});
+    expect(m.toReportJson(), {'from': 'me', 'text': 'hi', 'at': DateTime.utc(2026).millisecondsSinceEpoch});
   });
 }

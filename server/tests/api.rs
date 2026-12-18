@@ -75,6 +75,7 @@ async fn adult(app: &Router, phone: &str, nick: &str, interests: &[&str]) -> (St
     .await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["status"], "active", "{v}");
+    assert_eq!(v["missing"], json!([]));
     let id = v["id"].as_str().unwrap().to_string();
     (token, id)
 }
@@ -97,6 +98,8 @@ async fn sign_up_flow(db: PgPool) {
     let (s, v) = sign_in(&app, "98765 43210", "dev-1").await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["new_user"], true);
+    // The app picks its first screen from this list, so sign-in must send it.
+    assert_eq!(v["me"]["missing"], json!(["date_of_birth", "nickname", "interests", "languages", "rules"]));
     let token = v["token"].as_str().unwrap();
 
     // Not finished signing up yet, so matching is refused.
@@ -109,6 +112,9 @@ async fn sign_up_flow(db: PgPool) {
         Some(json!({ "nickname": "ChaiLover", "date_of_birth": "2000-01-01", "interests": ["Cricket"] }))).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["status"], "pending");
+    assert_eq!(v["missing"], json!(["interests", "languages", "rules"]));
+    let (_, cfg) = call(&app, "GET", "/v1/config", Some(token), None).await;
+    assert_eq!(cfg["me"]["missing"], json!(["interests", "languages", "rules"]));
 
     // Contact details in a nickname are refused.
     let (s, _) = call(&app, "PUT", "/v1/me/profile", Some(token), Some(json!({ "nickname": "call 9876543210" }))).await;

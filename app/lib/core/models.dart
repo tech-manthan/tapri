@@ -187,7 +187,8 @@ class ChatMessage {
   final DateTime at;
   const ChatMessage({required this.id, required this.mine, required this.text, required this.at});
 
-  Map<String, dynamic> toReportJson() => {'from': mine ? 'me' : 'them', 'text': text, 'at': at.toUtc().toIso8601String()};
+  /// `at` is Unix milliseconds, as the server expects.
+  Map<String, dynamic> toReportJson() => {'from': mine ? 'me' : 'them', 'text': text, 'at': at.millisecondsSinceEpoch};
 }
 
 class ReportReason {
