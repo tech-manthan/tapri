@@ -11,6 +11,8 @@ class FakeServer {
   String avatar = 'chai';
   List<String> interests = [];
   int skipsLeft = 20;
+  int coins = 0;
+  final giftsSent = <String>[];
   Map<String, dynamic>? lastReport;
   Map<String, dynamic>? lastPurchase;
   final calls = <String>[];
@@ -33,7 +35,7 @@ class FakeServer {
       'interests': interests,
       'languages': ['Hindi'],
       'karma': 100,
-      'coins': 0,
+      'coins': coins,
       'plus': false,
       'verified': false,
       'missing': missing,
@@ -82,7 +84,7 @@ class FakeServer {
         return _json({
           'status': 'matched',
           'room_id': 'room-1',
-          'mode': 'text',
+          'mode': body['mode'] ?? 'text',
           'livekit_url': 'ws://local',
           'token': 'lk',
           'peer': {'id': 'peer-1', 'nickname': 'Asha', 'avatar': 'kite', 'interests': ['Music']},
@@ -104,6 +106,20 @@ class FakeServer {
           return _json({'error': 'purchase_invalid', 'message': "Google Play doesn't know this purchase."}, 400);
         }
         return _json({'plus': true, 'coins': 0});
+      case 'GET /gifts':
+        return _json({
+          'coins': coins,
+          'gifts': [
+            {'key': 'chai', 'name': 'Chai', 'emoji': '☕', 'cost': 10},
+            {'key': 'rose', 'name': 'Rose', 'emoji': '🌹', 'cost': 30},
+          ],
+        });
+      case 'POST /gifts':
+        final cost = body['gift_key'] == 'chai' ? 10 : 30;
+        if (coins < cost) return _json({'error': 'not_enough_coins', 'message': "You don't have enough coins."}, 400);
+        coins -= cost;
+        giftsSent.add(body['gift_key'] as String);
+        return _json({'sent': body['gift_key'], 'coins': coins});
       case 'POST /me/logout':
         return _json({'ok': true});
     }

@@ -21,7 +21,13 @@ class ChatController extends ChangeNotifier {
   final ContentFilter filter;
 
   final List<ChatMessage> messages = [];
+
+  /// Gifts we know how to show. A gift packet naming anything else is dropped.
+  Map<String, Gift> giftCatalog = const {};
   ChatPhase phase = ChatPhase.connecting;
+  bool micOn = false;
+  bool cameraOn = false;
+  DateTime _lastPeerGift = DateTime.fromMillisecondsSinceEpoch(0);
   bool peerTyping = false;
   String? endReason;
   String? notice;
@@ -49,6 +55,16 @@ class ChatController extends ChangeNotifier {
     switch (e) {
       case TransportConnected():
         phase = ChatPhase.live;
+        _startMedia();
+      case PeerGift(:final key):
+        final g = giftCatalog[key];
+        final now = DateTime.now();
+        // At most one gift line every 2 seconds, so nobody can flood the chat.
+        if (g == null || now.difference(_lastPeerGift).inMilliseconds < 2000) return;
+        _lastPeerGift = now;
+        _add(ChatMessage(id: 'g${now.microsecondsSinceEpoch}', mine: false, text: '${g.emoji} ${g.name}', at: now, kind: 'gift'));
+      case PeerMediaChanged():
+        break;
       case PeerMessage(:final id, :final text, :final at):
         if (!_seen.add('p$id')) return;
         peerTyping = false;
@@ -99,6 +115,52 @@ class ChatController extends ChangeNotifier {
     return null;
   }
 
+  bool get isVoice => match.mode == 'voice';
+  bool get isVideo => match.mode == 'video';
+  bool get hasMedia => isVoice || isVideo;
+
+  Future<void> _startMedia() async {
+    if (!hasMedia) return;
+    await toggleMic(true);
+    if (isVideo) await toggleCamera(true);
+  }
+
+  Future<void> toggleMic([bool? on]) async {
+    if (!hasMedia || phase != ChatPhase.live) return;
+    final want = on ?? !micOn;
+    try {
+      await transport.setMicrophone(want);
+      micOn = want;
+    } catch (_) {
+      notice = "Couldn't use the microphone. Check Tapri's permissions in Settings.";
+    }
+    notifyListeners();
+  }
+
+  Future<void> toggleCamera([bool? on]) async {
+    if (!isVideo || phase != ChatPhase.live) return;
+    final want = on ?? !cameraOn;
+    try {
+      await transport.setCamera(want);
+      cameraOn = want;
+    } catch (_) {
+      notice = "Couldn't use the camera. Check Tapri's permissions in Settings.";
+    }
+    notifyListeners();
+  }
+
+  /// Shows a gift we paid for and tells the other side. Call it after the
+  /// server has taken the coins.
+  Future<void> showSentGift(Gift g) async {
+    if (phase != ChatPhase.live) return;
+    final now = DateTime.now();
+    _add(ChatMessage(id: 'g${now.microsecondsSinceEpoch}', mine: true, text: '${g.emoji} ${g.name}', at: now, kind: 'gift'));
+    notifyListeners();
+    try {
+      await transport.sendGift(g.key);
+    } catch (_) {}
+  }
+
   /// Tells the other side we're typing, at most every 3 seconds.
   void typing() {
     if (phase != ChatPhase.live) return;
@@ -109,8 +171,10 @@ class ChatController extends ChangeNotifier {
   }
 
   /// The messages a report carries: the last 20, both sides.
-  List<ChatMessage> lastForReport() =>
-      messages.length <= reportWindow ? List.of(messages) : messages.sublist(messages.length - reportWindow);
+  List<ChatMessage> lastForReport() {
+    final typed = messages.where((m) => !m.isGift).toList();
+    return typed.length <= reportWindow ? typed : typed.sublist(typed.length - reportWindow);
+  }
 
   /// We're leaving: tell the other side, then hang up.
   Future<void> leave(String reason) async {
@@ -125,6 +189,10 @@ class ChatController extends ChangeNotifier {
     endReason = reason;
     peerTyping = false;
     _typingTimer?.cancel();
+    if (micOn) transport.setMicrophone(false).catchError((_) {});
+    if (cameraOn) transport.setCamera(false).catchError((_) {});
+    micOn = false;
+    cameraOn = false;
     notifyListeners();
   }
 

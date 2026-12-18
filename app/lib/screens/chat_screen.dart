@@ -8,6 +8,7 @@ import '../state/chat_controller.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import 'matching_screen.dart';
+import 'gift_sheet.dart';
 import 'report_sheet.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -31,6 +32,16 @@ class _ChatScreenState extends State<ChatScreen> {
     chat = ChatController(match: widget.match, transport: app.newTransport(), filter: app.filter)
       ..addListener(_onChange)
       ..start();
+    if (app.flags.usable('gifts_coins')) _loadGifts(app);
+  }
+
+  /// Load the gift list up front so a gift from the other side can be shown.
+  Future<void> _loadGifts(AppState app) async {
+    try {
+      final (coins, gifts) = await app.api.gifts();
+      chat.giftCatalog = {for (final g in gifts) g.key: g};
+      app.setCoins(coins);
+    } catch (_) {}
   }
 
   void _onChange() {
@@ -184,6 +195,13 @@ class _ChatScreenState extends State<ChatScreen> {
                 onPressed: _friendAsked ? null : _addFriend,
                 icon: Icon(_friendAsked ? Icons.favorite : Icons.favorite_border),
               ),
+            if (app.flags.usable('gifts_coins') && !ended)
+              IconButton(
+                key: const Key('gift'),
+                tooltip: 'Send a gift',
+                onPressed: () => showGiftSheet(context, chat: chat, roomId: widget.match.roomId),
+                icon: const Icon(Icons.card_giftcard),
+              ),
             PopupMenuButton<String>(
               key: const Key('chat_menu'),
               onSelected: (v) => v == 'report' ? _report() : _block(),
@@ -195,6 +213,7 @@ class _ChatScreenState extends State<ChatScreen> {
           ],
         ),
         body: Column(children: [
+          if (chat.hasMedia) _MediaPanel(chat: chat, peer: peer, ended: ended),
           Expanded(
             child: ListView(
               controller: _scroll,
@@ -209,7 +228,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   Panel(key: const Key('icebreaker'), child: Text('💡 ${widget.match.icebreaker}', style: t.bodyLarge)),
                 ],
                 const SizedBox(height: 12),
-                for (final m in chat.messages) _Bubble(m),
+                for (final m in chat.messages) m.isGift ? _GiftLine(m) : _Bubble(m),
                 if (ended) ...[
                   const SizedBox(height: 16),
                   Center(child: Text(_endText(chat.endReason), key: const Key('ended'), style: t.bodyMedium)),
@@ -268,6 +287,89 @@ class _ChatScreenState extends State<ChatScreen> {
         'connect_failed' => "Couldn't connect. Try the next person.",
         _ => 'They left the chat.',
       };
+}
+
+class _GiftLine extends StatelessWidget {
+  final ChatMessage m;
+  const _GiftLine(this.m);
+  @override
+  Widget build(BuildContext context) {
+    final c = TapriColors.of(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Pill(m.mine ? 'You sent ${m.text}' : 'They sent ${m.text}', color: c.primary),
+      ),
+    );
+  }
+}
+
+/// The voice or video part of a chat: who you're talking to, and the
+/// microphone and camera buttons.
+class _MediaPanel extends StatelessWidget {
+  final ChatController chat;
+  final Peer peer;
+  final bool ended;
+  const _MediaPanel({required this.chat, required this.peer, required this.ended});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = TapriColors.of(context);
+    final t = Theme.of(context).textTheme;
+    final remote = chat.isVideo && !ended ? chat.transport.remoteVideo() : null;
+    final local = chat.isVideo && !ended ? chat.transport.localVideo() : null;
+    final live = chat.phase == ChatPhase.live;
+    return Container(
+      key: const Key('media_panel'),
+      height: chat.isVideo ? 300 : 150,
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(color: c.surface, borderRadius: BorderRadius.circular(20)),
+      child: Stack(children: [
+        Positioned.fill(
+          child: remote ??
+              Center(
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  AvatarBubble(avatar: peer.avatar, size: 64),
+                  const SizedBox(height: 8),
+                  Text(chat.isVideo ? (ended ? 'Call ended' : 'Camera off') : (ended ? 'Call ended' : 'Voice chat'), style: t.bodyMedium),
+                ]),
+              ),
+        ),
+        if (local != null)
+          Positioned(
+            right: 10,
+            top: 10,
+            width: 90,
+            height: 120,
+            child: ClipRRect(borderRadius: BorderRadius.circular(12), child: local),
+          ),
+        if (!ended)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 10,
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              IconButton.filledTonal(
+                key: const Key('mic'),
+                tooltip: chat.micOn ? 'Mute' : 'Unmute',
+                onPressed: live ? () => chat.toggleMic() : null,
+                icon: Icon(chat.micOn ? Icons.mic : Icons.mic_off),
+              ),
+              if (chat.isVideo) ...[
+                const SizedBox(width: 16),
+                IconButton.filledTonal(
+                  key: const Key('camera'),
+                  tooltip: chat.cameraOn ? 'Turn camera off' : 'Turn camera on',
+                  onPressed: live ? () => chat.toggleCamera() : null,
+                  icon: Icon(chat.cameraOn ? Icons.videocam : Icons.videocam_off),
+                ),
+              ],
+            ]),
+          ),
+      ]),
+    );
+  }
 }
 
 class _Bubble extends StatelessWidget {

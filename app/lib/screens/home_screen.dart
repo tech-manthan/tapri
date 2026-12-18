@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../core/flags.dart';
 import '../core/api.dart';
 import '../core/models.dart';
 import '../state/app_state.dart';
@@ -72,18 +73,20 @@ class HomeScreen extends StatelessWidget {
             Row(children: [
               Expanded(
                 child: _StartCard(
+                  key: const Key('start_voice'),
                   icon: Icons.mic,
                   title: 'Voice',
-                  subtitle: flags['voice_chat'].on ? 'Talk out loud' : 'Soon',
+                  subtitle: _sub(flags['voice_chat'], 'Talk out loud'),
                   onTap: flags.usable('voice_chat') ? () => _start(context, 'voice') : null,
                 ),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: _StartCard(
+                  key: const Key('start_video'),
                   icon: Icons.videocam,
                   title: 'Video',
-                  subtitle: flags['video_chat'].on ? 'Face to face' : 'Soon',
+                  subtitle: _sub(flags['video_chat'], 'Face to face'),
                   onTap: flags.usable('video_chat') ? () => _start(context, 'video') : null,
                 ),
               ),
@@ -173,6 +176,14 @@ class HomeScreen extends StatelessWidget {
     } on ApiException catch (e) {
       if (context.mounted) showSnack(context, e.message);
     }
+  }
+
+  /// What a voice or video card says: Soon while the flag is off, why it is
+  /// locked when it is on but not for this person yet.
+  static String _sub(FlagView f, String open) {
+    if (!f.on) return 'Soon';
+    if (f.usable) return open;
+    return f.lockedReason ?? 'Locked';
   }
 }
 

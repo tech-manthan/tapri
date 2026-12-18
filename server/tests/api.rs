@@ -348,3 +348,71 @@ async fn public_pages_and_grievance(db: PgPool) {
     let (_, v) = call(&app, "GET", "/v1/admin/grievances", Some(ADMIN), None).await;
     assert_eq!(v["grievances"].as_array().unwrap().len(), 1);
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn voice_has_a_daily_limit_for_free_users(db: PgPool) {
+    let app = app(db.clone());
+    call(&app, "PATCH", "/v1/admin/flags/voice_chat", Some(ADMIN), Some(json!({ "enabled": true }))).await;
+    let (a, _) = adult(&app, "9000000051", "Asha", &["Cricket", "Music", "Movies"]).await;
+    let mut others = Vec::new();
+    for (i, n) in ["Bilal", "Chitra", "Dev"].iter().enumerate() {
+        others.push(adult(&app, &format!("900000005{}", i + 2), n, &["Cricket", "Coding", "Food"]).await.0);
+    }
+
+    // Voice needs a verified account.
+    let (s, v) = call(&app, "POST", "/v1/match/join", Some(&a), Some(json!({ "mode": "voice" }))).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+    sqlx::query("UPDATE users SET verified = TRUE").execute(&db).await.unwrap();
+
+    for (i, b) in others.iter().enumerate() {
+        let (s, w) = call(&app, "POST", "/v1/match/join", Some(&a), Some(json!({ "mode": "voice" }))).await;
+        assert_eq!(s, StatusCode::OK, "round {i}: {w}");
+        let (s, m) = call(&app, "POST", "/v1/match/join", Some(b), Some(json!({ "mode": "voice" }))).await;
+        assert_eq!(m["status"], "matched", "round {i}: {s} {m}");
+        assert_eq!(m["mode"], "voice");
+        let room = m["room_id"].clone();
+        call(&app, "GET", "/v1/match/poll", Some(&a), None).await;
+        call(&app, "POST", "/v1/match/leave", Some(&a), Some(json!({ "room_id": room, "reason": "left" }))).await;
+        call(&app, "POST", "/v1/match/leave", Some(b), Some(json!({ "room_id": room, "reason": "left" }))).await;
+    }
+    let (s, v) = call(&app, "POST", "/v1/match/join", Some(&a), Some(json!({ "mode": "voice" }))).await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{v}");
+    assert_eq!(v["error"], "daily_limit");
+    // Text still works.
+    let (s, _) = call(&app, "POST", "/v1/match/join", Some(&a), Some(json!({ "mode": "text" }))).await;
+    assert_eq!(s, StatusCode::OK);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn gifts_cannot_spend_the_same_coins_twice(db: PgPool) {
+    let app = app(db.clone());
+    call(&app, "PATCH", "/v1/admin/flags/gifts_coins", Some(ADMIN), Some(json!({ "enabled": true }))).await;
+    let (a, _) = adult(&app, "9000000061", "Asha", &["Cricket", "Music", "Movies"]).await;
+    let (b, _) = adult(&app, "9000000062", "Bilal", &["Cricket", "Coding", "Food"]).await;
+    let (ma, _) = pair(&app, &a, &b).await;
+    let room = ma["room_id"].clone();
+    let (_, gifts) = call(&app, "GET", "/v1/gifts", Some(&a), None).await;
+    let gift = gifts["gifts"][0].clone();
+    let cost = gift["cost"].as_i64().unwrap();
+    // Exactly enough for one gift.
+    sqlx::query("UPDATE users SET coins = $1 WHERE nickname = 'Asha'").bind(cost as i32).execute(&db).await.unwrap();
+
+    let body = json!({ "room_id": room, "gift_key": gift["key"] });
+    let tries = (0..8).map(|_| call(&app, "POST", "/v1/gifts", Some(&a), Some(body.clone())));
+    let results = futures::future::join_all(tries).await;
+    let ok = results.iter().filter(|(s, _)| *s == StatusCode::OK).count();
+    assert_eq!(ok, 1, "only one gift goes through: {results:?}");
+    let (coins, logged): (i32, i64) = sqlx::query_as(
+        "SELECT u.coins, (SELECT count(*) FROM gift_log) FROM users u WHERE nickname = 'Asha'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(coins, 0);
+    assert_eq!(logged, 1);
+
+    // A gift to a chat you're not in is refused.
+    let (c, _) = adult(&app, "9000000063", "Chitra", &["Cricket", "Coding", "Food"]).await;
+    let (s, _) = call(&app, "POST", "/v1/gifts", Some(&c), Some(body)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}

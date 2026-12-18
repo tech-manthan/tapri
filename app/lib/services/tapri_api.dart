@@ -118,4 +118,14 @@ class TapriApi {
 
   Future<List<Map<String, dynamic>>> friends() async =>
       ((await api.get('/friends'))['friends'] as List).map((e) => (e as Map).cast<String, dynamic>()).toList();
+
+  Future<(int, List<Gift>)> gifts() async {
+    final j = await api.get('/gifts');
+    final list = ((j['gifts'] as List?) ?? const []).map((e) => Gift.fromJson((e as Map).cast<String, dynamic>())).toList();
+    return ((j['coins'] as num?)?.toInt() ?? 0, list);
+  }
+
+  /// Returns the coins left.
+  Future<int> sendGift(String roomId, String giftKey) async =>
+      ((await api.post('/gifts', {'room_id': roomId, 'gift_key': giftKey}))['coins'] as num?)?.toInt() ?? 0;
 }

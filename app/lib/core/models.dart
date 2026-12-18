@@ -49,6 +49,23 @@ class Me {
         rulesAccepted: j['rules_accepted'] == true,
       );
 
+  Me withCoins(int c) => Me(
+        id: id,
+        nickname: nickname,
+        avatar: avatar,
+        interests: interests,
+        languages: languages,
+        region: region,
+        status: status,
+        karma: karma,
+        coins: c,
+        plus: plus,
+        verified: verified,
+        missing: missing,
+        profileComplete: profileComplete,
+        rulesAccepted: rulesAccepted,
+      );
+
   /// Date of birth is set once at sign-up; once set the server stops listing it.
   bool get needsBirthDate => missing.contains('date_of_birth');
 }
@@ -185,7 +202,12 @@ class ChatMessage {
   final bool mine;
   final String text;
   final DateTime at;
-  const ChatMessage({required this.id, required this.mine, required this.text, required this.at});
+
+  /// 'text' for a typed message, 'gift' for a gift line shown in the chat.
+  final String kind;
+  const ChatMessage({required this.id, required this.mine, required this.text, required this.at, this.kind = 'text'});
+
+  bool get isGift => kind == 'gift';
 
   /// `at` is Unix milliseconds, as the server expects.
   Map<String, dynamic> toReportJson() => {'from': mine ? 'me' : 'them', 'text': text, 'at': at.millisecondsSinceEpoch};
@@ -225,3 +247,19 @@ const interestChoices = [
 const languageChoices = ['Hindi', 'English', 'Marathi', 'Tamil', 'Bengali', 'Telugu', 'Kannada', 'Gujarati', 'Punjabi', 'Malayalam'];
 
 const moodChoices = ['Just chat', 'Bored', 'Need advice', 'Talk about life', 'Make friends', 'Practice English'];
+
+/// One gift from the server's catalog.
+class Gift {
+  final String key;
+  final String name;
+  final String emoji;
+  final int cost;
+  const Gift({required this.key, required this.name, required this.emoji, required this.cost});
+
+  factory Gift.fromJson(Map<String, dynamic> j) => Gift(
+        key: j['key'] as String,
+        name: j['name'] as String,
+        emoji: j['emoji'] as String,
+        cost: (j['cost'] as num).toInt(),
+      );
+}

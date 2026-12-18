@@ -145,6 +145,13 @@ class AppState extends ChangeNotifier {
     await refresh();
   }
 
+  void setCoins(int c) {
+    final m = me;
+    if (m == null) return;
+    me = m.withCoins(c);
+    notifyListeners();
+  }
+
   void setSkipsLeft(int? v) {
     skipsLeft = v;
     notifyListeners();

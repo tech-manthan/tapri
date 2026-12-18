@@ -196,15 +196,32 @@ pub async fn send_gift(
         .fetch_optional(&state.db)
         .await?;
     let Some((name, cost)) = gift else { return Err(AppError::not_found("No such gift.")) };
-    let balance = change_coins(&state, u.id, -cost, "gift", Some(&req.gift_key)).await?;
+    // Coins, ledger and gift log move together or not at all.
+    let mut tx = state.db.begin().await?;
+    let row: Option<(i32,)> = sqlx::query_as("UPDATE users SET coins = coins - $2 WHERE id = $1 AND coins >= $2 RETURNING coins")
+        .bind(u.id)
+        .bind(cost)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some((balance,)) = row else {
+        return Err(AppError::bad_request("not_enough_coins", "You don't have enough coins."));
+    };
+    sqlx::query("INSERT INTO coin_ledger (id, user_id, delta, reason, ref) VALUES ($1, $2, $3, 'gift', $4)")
+        .bind(Uuid::new_v4())
+        .bind(u.id)
+        .bind(-cost)
+        .bind(&req.gift_key)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("INSERT INTO gift_log (id, from_user, to_user, gift_key, room_id) VALUES ($1, $2, $3, $4, $5)")
         .bind(Uuid::new_v4())
         .bind(u.id)
         .bind(to)
         .bind(&req.gift_key)
         .bind(&req.room_id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     Ok(Json(json!({ "sent": name, "coins": balance })))
 }
 

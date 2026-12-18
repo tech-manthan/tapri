@@ -176,4 +176,56 @@ void main() {
     expect(find.textContaining('not html'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  Future<void> signedIn(WidgetTester tester) async {
+    server
+      ..dobSet = true
+      ..rules = true
+      ..nickname = 'Chaiwala'
+      ..interests = ['A', 'B', 'C'];
+    await app.session.saveToken('tok');
+    await tester.pumpWidget(TapriApp(state: app));
+    await app.boot();
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('send a gift: the server takes the coins, both sides see it', (tester) async {
+    server.flags['gifts_coins'] = {'on': true, 'locked': false, 'tier': 'coins', 'config': {}};
+    server.coins = 15;
+    await signedIn(tester);
+    await tester.tap(find.byKey(const Key('start_text')));
+    await tester.pumpAndSettle();
+    final seen = <TransportEvent>[];
+    peer.events.listen(seen.add);
+    await tester.tap(find.byKey(const Key('gift')));
+    await tester.pumpAndSettle();
+    expect(find.text('🪙 15'), findsWidgets);
+    await tester.tap(find.byKey(const Key('gift_chai')));
+    await tester.pumpAndSettle();
+    expect(server.giftsSent, ['chai']);
+    expect(app.me!.coins, 5);
+    expect(find.text('You sent ☕ Chai'), findsOneWidget);
+    expect(seen.whereType<PeerGift>().single.key, 'chai');
+
+    // Not enough coins: no gift, the coin shop opens.
+    await tester.tap(find.byKey(const Key('gift')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('gift_rose')));
+    await tester.pumpAndSettle();
+    expect(server.giftsSent, ['chai']);
+    expect(find.text('Coins'), findsOneWidget);
+  });
+
+  testWidgets('a video chat shows the call panel with mic and camera', (tester) async {
+    server.flags['video_chat'] = {'on': true, 'locked': false, 'tier': 'free', 'config': {}};
+    await signedIn(tester);
+    await tester.tap(find.byKey(const Key('start_video')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('media_panel')), findsOneWidget);
+    expect(find.byKey(const Key('local_video')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('camera')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('local_video')), findsNothing);
+    expect(find.byIcon(Icons.videocam_off), findsOneWidget);
+  });
 }

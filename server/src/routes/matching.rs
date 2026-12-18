@@ -215,19 +215,35 @@ pub async fn join(
 
     let subject = flag_subject(&state, &u).await?;
     let mode = req.mode.as_str();
-    match mode {
-        "text" => {}
-        "voice" => {
-            if !state.flags.usable(&state.db, "voice_chat", &subject).await? {
-                return Err(AppError::forbidden("feature_locked", "Voice chat isn't available for you yet."));
-            }
-        }
-        "video" => {
-            if !state.flags.usable(&state.db, "video_chat", &subject).await? {
-                return Err(AppError::forbidden("feature_locked", "Video chat isn't available for you yet."));
-            }
-        }
+    let media_flag = match mode {
+        "text" => None,
+        "voice" => Some(("voice_chat", "Voice chat")),
+        "video" => Some(("video_chat", "Video chat")),
         _ => return Err(AppError::bad_request("bad_mode", "Unknown chat mode.")),
+    };
+    if let Some((key, label)) = media_flag {
+        let view = state.flags.view(&state.db, key, &subject).await?;
+        if !(view.on && !view.locked) {
+            return Err(AppError::forbidden("feature_locked", &format!("{label} isn't available for you yet.")));
+        }
+        // Free users get a few voice or video chats a day; Plus has no limit.
+        if let Some(per_day) = view.config.get("free_per_day").and_then(|v| v.as_i64()).filter(|_| !u.is_plus()) {
+            let used: (i64,) = sqlx::query_as(
+                "SELECT count(*) FROM match_log WHERE mode = $2 AND (user_a = $1 OR user_b = $1)
+                   AND started_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'",
+            )
+            .bind(u.id)
+            .bind(mode)
+            .fetch_one(&state.db)
+            .await?;
+            if used.0 >= per_day {
+                return Err(AppError::too_many(
+                    "daily_limit",
+                    &format!("You've had today's free {} chats. Go Plus for more, or come back tomorrow.", mode),
+                    None,
+                ));
+            }
+        }
     }
 
     let interest_ok = state.flags.usable(&state.db, "interest_matching", &subject).await?;
