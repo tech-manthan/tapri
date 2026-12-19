@@ -118,8 +118,29 @@ impl FromRequestParts<AppState> for ActiveUser {
     }
 }
 
-/// The admin dashboard and admin API.
-pub struct Admin;
+/// The admin dashboard and admin API. Carries the caller's address for the
+/// audit log.
+pub struct Admin {
+    pub ip: String,
+}
+
+impl Admin {
+    /// Write one line to the admin audit log. A failure to log is logged, not
+    /// fatal: the admin's action itself already happened.
+    pub async fn audit(&self, state: &AppState, action: &str, target: Option<String>, detail: serde_json::Value) {
+        if let Err(e) = sqlx::query("INSERT INTO admin_audit (id, ip, action, target, detail) VALUES ($1, $2, $3, $4, $5)")
+            .bind(Uuid::new_v4())
+            .bind(&self.ip)
+            .bind(action)
+            .bind(target)
+            .bind(detail)
+            .execute(&state.db)
+            .await
+        {
+            tracing::error!(error = %e, action, "admin audit write failed");
+        }
+    }
+}
 
 impl FromRequestParts<AppState> for Admin {
     type Rejection = AppError;
@@ -133,7 +154,7 @@ impl FromRequestParts<AppState> for Admin {
             return Err(AppError::too_many("ip_limit", "Too many wrong admin tokens. Wait 15 minutes.", Some(900)));
         }
         match bearer(parts) {
-            Some(token) if ct_eq(token, &state.cfg.admin_token) => Ok(Admin),
+            Some(token) if ct_eq(token, &state.cfg.admin_token) => Ok(Admin { ip }),
             _ => {
                 state.limiter.check(&key, usize::MAX, std::time::Duration::from_secs(900));
                 Err(AppError::unauthorized())

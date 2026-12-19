@@ -1,7 +1,10 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tapri/config.dart';
+import 'package:tapri/core/content_filter.dart';
 import 'package:tapri/core/models.dart';
 import 'package:tapri/services/ads.dart';
 import 'package:tapri/services/billing.dart';
@@ -79,5 +82,48 @@ void main() {
     expect(manifest, contains('android:allowBackup="false"'));
     expect(manifest, contains('android:usesCleartextTraffic="false"'));
     expect(RegExp('android:exported="true"').allMatches(manifest).length, 1, reason: 'only the launcher screen');
+  });
+
+  // Round 3.
+
+  test('R3: our own hang-up is not taken for the other person leaving', () async {
+    final (mine, theirs) = LoopbackTransport.pair();
+    final a = ChatController(match: match(), transport: mine);
+    await a.start();
+    await pump();
+    await a.leave('skip');
+    await pump();
+    expect(a.endReason, 'skip', reason: "a 'disconnected' here would make the app tell the server the other person left");
+    a.dispose();
+  });
+
+  test('R3: release builds refuse the public debug signing key', () {
+    final gradle = File('android/app/build.gradle.kts').readAsStringSync();
+    expect(gradle, contains('No release signing key'));
+    expect(gradle, contains('allowDebugSigning'));
+  });
+
+  test('R3 fuzz: any packet from the other phone decodes or is dropped, never crashes', () {
+    final r = Random(7);
+    final shapes = <List<int> Function()>[
+      () => List.generate(r.nextInt(300), (_) => r.nextInt(256)),
+      () => utf8.encode(jsonEncode({'t': ['msg', 'gift', 'bye', 'typing', 'x'][r.nextInt(5)], 'id': r.nextInt(9), 'text': 'a' * r.nextInt(3000), 'at': r.nextDouble()})),
+      () => utf8.encode(jsonEncode({'t': 'msg', 'id': null, 'text': [1, 2], 'at': 'never'})),
+      () => utf8.encode('[' * r.nextInt(5000)),
+      () => List.filled(9000, 65),
+    ];
+    for (var i = 0; i < 20000; i++) {
+      final ev = ChatWire.decode(shapes[i % shapes.length]());
+      if (ev is PeerMessage) expect(ev.text.length, lessThanOrEqualTo(ChatWire.maxText));
+    }
+  });
+
+  test('R3 fuzz: the content filter never crashes on random text', () {
+    final r = Random(11);
+    final f = ContentFilter();
+    for (var i = 0; i < 20000; i++) {
+      final s = String.fromCharCodes(List.generate(r.nextInt(200), (_) => r.nextInt(0x3000) + 1));
+      f.check(s);
+    }
   });
 }

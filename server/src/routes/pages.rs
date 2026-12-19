@@ -156,9 +156,10 @@ pub async fn privacy_page() -> Html<String> {
     page("Privacy", r#"<h1>Privacy policy</h1>
 <p class="note">Draft. Have a lawyer review before launch (DPDP Act, 2023).</p>
 <ul>
-<li><b>Chats are not stored.</b> Messages go phone to phone through our live server and are never saved. The one exception: when you report someone, your phone sends the last 20 messages of that chat with the report. They are kept only until the report is handled.</li>
-<li><b>What we keep:</b> a scrambled form of your number (to stop banned people coming back), your birth year, nickname, avatar, interests and languages, coins and Plus status.</li>
-<li><b>Who you matched with</b> and when is kept for 90 days for safety and lawful requests, then deleted.</li>
+<li><b>Chats are not stored.</b> Messages go phone to phone through our live server and are never saved, on our servers or in their logs. The one exception: when you report someone, your phone sends the last 20 messages of that chat with the report. They are deleted when the report is handled, or after 30 days at the latest.</li>
+<li><b>What we keep about you:</b> your phone number, encrypted, and a keyed hash of it (to sign you in and to stop banned people coming back); your date of birth, encrypted, and birth year; your nickname, avatar, interests, languages and region; coins, Plus status and purchases; and a random id for each phone you sign in on.</li>
+<li><b>Who you matched with</b> and when is kept for 90 days for safety and lawful requests, then deleted. Reports you make or that are made about you are kept until handled, then for 90 days.</li>
+<li><b>When you delete your account,</b> your number, birth date, profile, friends, blocks and coins are removed at once. We keep the phone ids and a keyed hash of your number for up to 30 days so deleting can't be used to dodge a ban or a review, plus any ban, the 90-day match record, open reports and purchase records that tax law needs.</li>
 <li><b>Ads:</b> we show Google AdMob ads, which may use your device's advertising ID. You can reset or limit it in Android settings.</li>
 <li><b>Delete:</b> in the app under Me, or at <a href="/account/delete">/account/delete</a>.</li>
 <li><b>Contact:</b> our <a href="/grievance">grievance officer</a>.</li>

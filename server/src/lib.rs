@@ -14,6 +14,7 @@ pub mod livekit;
 pub mod matching;
 pub mod otp;
 pub mod routes;
+pub mod serve;
 pub mod ssv;
 pub mod state;
 pub mod validate;
@@ -29,6 +30,17 @@ use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
 
 use crate::state::AppState;
+
+/// HTTP client for calls to LiveKit, MSG91, Google Play and Google's AdMob
+/// keys. With no time limit, one slow service would hold requests open and use
+/// up the database pool behind them.
+pub fn http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(10))
+        .build()
+        .expect("http client")
+}
 
 pub fn build_app(state: AppState) -> Router {
     let cors = if state.cfg.cors_origin == "*" {
@@ -70,6 +82,9 @@ pub fn build_app(state: AppState) -> Router {
 pub async fn run_retention(db: &sqlx::PgPool) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM match_log WHERE started_at < now() - interval '90 days'").execute(db).await?;
     sqlx::query("DELETE FROM reports WHERE status <> 'open' AND resolved_at < now() - interval '90 days'").execute(db).await?;
+    // Report transcripts are for review only. Even if nobody handles a report,
+    // its messages go after 30 days (the privacy page promises a short keep).
+    sqlx::query("UPDATE reports SET messages = NULL WHERE messages IS NOT NULL AND created_at < now() - interval '30 days'").execute(db).await?;
     sqlx::query("DELETE FROM otp_codes WHERE window_start < now() - interval '1 day'").execute(db).await?;
     sqlx::query("DELETE FROM friend_requests WHERE created_at < now() - interval '7 days'").execute(db).await?;
     sqlx::query("DELETE FROM daily_usage WHERE day < (now() - interval '30 days')::date").execute(db).await?;

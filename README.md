@@ -9,7 +9,7 @@ messages**. The one exception is a report: the reporter's phone sends the last
 app/      Flutter app (Android first)
 server/   Rust server: sign-in, matching, LiveKit tokens, feature flags,
           reports and bans, admin dashboard, account deletion and grievance pages
-deploy/   docker-compose for LiveKit + Postgres + Redis + server
+deploy/   docker-compose: Caddy (HTTPS) + LiveKit + Postgres + server
 docs/     plan.md (the full product plan), design/ (mobile screens: open
           docs/design/index.html), brand/ (logo options; chosen:
           3-chai-from-above, see docs/brand/CHOSEN.md), security/
@@ -19,9 +19,14 @@ docs/     plan.md (the full product plan), design/ (mobile screens: open
 ## Run locally
 
 ```bash
-cp deploy/.env.example deploy/.env
-docker compose -f deploy/docker-compose.yml --env-file deploy/.env up --build
+cp deploy/.env.example deploy/.env    # then set POSTGRES_PASSWORD, LIVEKIT_API_KEY and LIVEKIT_API_SECRET
+docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.dev.yml --env-file deploy/.env up --build
 ```
+
+The dev file publishes the server and LiveKit on this machine only and leaves
+Caddy out. On a server, drop `-f deploy/docker-compose.dev.yml`, set
+`TAPRI_DOMAIN` and `LIVEKIT_DOMAIN`, and Caddy gets HTTPS certificates for both.
+Only ports 80, 443, 7881 and 50000-50100/udp face the internet.
 
 * API: http://localhost:8080/v1/status
 * Admin dashboard: http://localhost:8080/admin/ (sign in with `ADMIN_TOKEN`)
@@ -41,14 +46,18 @@ The API tests create a fresh database per test, so the user needs `CREATEDB`.
 
 None of these are set up yet; the code has placeholders.
 
-1. **LiveKit server** on a VPS with a domain and TLS (wss://). Put the key and
-   secret in `deploy/livekit.yaml` and `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET`.
+1. **LiveKit server** on a VPS with two domains pointed at it (`TAPRI_DOMAIN`,
+   `LIVEKIT_DOMAIN`). Make your own `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET`
+   in `deploy/.env`; LiveKit and the server both read them from there.
 2. **SMS OTP**: an MSG91 account (or swap in Firebase phone auth), a DLT-registered
    sender and OTP template. Set `OTP_PROVIDER=msg91`, `MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID`.
 3. **Secrets**: real values for `JWT_SECRET`, `PHONE_PEPPER`, `DATA_KEY_HEX`
    (`openssl rand -hex 32`) and `ADMIN_TOKEN`. The server refuses to start with
    `APP_ENV=prod` while placeholders remain.
 4. **AdMob**: app ID and banner / rewarded ad unit IDs (the app uses Google's test IDs).
+4a. **Release signing key** in `app/android/key.properties`. Release builds
+   refuse to build without one, so a release APK is never signed with the
+   public debug key.
 5. **Google Play Console**: the app listing, Plus subscription and coin products
    (`plus_monthly`, `plus_yearly`, `coins_60`, `coins_150`, `coins_400`), and a
    service account so the server can verify purchases. Until then only `test_*`

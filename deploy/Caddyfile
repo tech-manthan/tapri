@@ -1,0 +1,49 @@
+# HTTPS for the Tapri API and LiveKit. Caddy gets and renews certificates.
+{
+	# Slow clients get cut off. ":80" is the plain-HTTP redirect, which needs
+	# its own copy of the limits.
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 30s
+			write 60s
+			idle 2m
+		}
+	}
+	servers :80 {
+		timeouts {
+			read_header 10s
+			read_body 10s
+			write 10s
+			idle 30s
+		}
+	}
+}
+
+{$TAPRI_DOMAIN} {
+	request_body {
+		max_size 1MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+	reverse_proxy server:8080 {
+		# One entry, the address Caddy saw. Whatever the client sent is dropped.
+		header_up X-Forwarded-For {remote_host}
+	}
+}
+
+{$LIVEKIT_DOMAIN} {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+	reverse_proxy livekit:7880
+}
+
+# The plain-HTTP side, written out so the :80 limits above apply to it (the
+# redirect Caddy adds on its own has no header deadline).
+http:// {
+	redir https://{host}{uri} permanent
+}

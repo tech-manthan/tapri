@@ -1,0 +1,24 @@
+# cargo deny check: known holes, licences, and where crates come from.
+[graph]
+all-features = false
+
+[advisories]
+# Same reasons as .cargo/audit.toml: these crates are only in Cargo.lock
+# because sqlx's macros name the SQLite and MySQL drivers; they aren't built.
+ignore = ["RUSTSEC-2026-0459", "RUSTSEC-2023-0071", "RUSTSEC-2026-0543"]
+
+[licenses.private]
+ignore = true
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Unicode-DFS-2016", "Zlib", "CC0-1.0", "MPL-2.0", "OpenSSL", "CDLA-Permissive-2.0", "0BSD", "BSL-1.0"]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

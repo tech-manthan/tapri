@@ -91,7 +91,12 @@ pub async fn create_report(
         .bind(u.id)
         .fetch_one(&state.db)
         .await?;
-    if filed.0 >= MAX_REPORTS_PER_DAY {
+    // The count above can't see reports still being written by parallel
+    // requests, so the same cap is also kept in memory, where checking and
+    // counting is one step.
+    if filed.0 >= MAX_REPORTS_PER_DAY
+        || !state.limiter.check(&format!("reports:{}", u.id), MAX_REPORTS_PER_DAY as usize, std::time::Duration::from_secs(86_400))
+    {
         return Err(AppError::too_many("report_limit", "You've sent a lot of reports today. Our team is looking at them.", None));
     }
     let dup: (i64,) = sqlx::query_as(

@@ -62,6 +62,18 @@ android {
     }
 }
 
+// A release build signed with the public debug key could be replaced by
+// anyone's look-alike update, so refuse to build one without a real key.
+// For a quick local test: flutter build apk --release -PallowDebugSigning=true
+tasks.configureEach {
+    val isRelease = name == "assembleRelease" || name == "bundleRelease"
+    if (isRelease && android.signingConfigs.findByName("release") == null && !project.hasProperty("allowDebugSigning")) {
+        doFirst {
+            throw GradleException("No release signing key. Add android/key.properties (see README), or pass -PallowDebugSigning=true for a local test.")
+        }
+    }
+}
+
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17

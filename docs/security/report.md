@@ -1,7 +1,9 @@
 # Tapri security review
 
-Two rounds. Round 1 (V1 to V28) is below; round 2 (V29 to V49), a deeper attack
-that chained problems together, follows it.
+Three rounds. Round 1 (V1 to V28) is below; round 2 (V29 to V49) chained
+problems together; round 3 (V50 to V64) was a full assessment of the server,
+the app, the deploy files and the running stack, with a threat model in
+[threat-model.md](threat-model.md).
 
 ## Round 1
 
@@ -534,6 +536,208 @@ phone here.
 - **B6. Screenshots on rooted phones,** or a second camera, can still capture
   a chat. Blocking them in the app is what's possible.
 
+## Round 3
+
+December 19, 2026. A structured assessment rather than spot checks:
+
+1. A threat model first ([threat-model.md](threat-model.md)): assets, six kinds
+   of attacker, trust boundaries, and a mapping to OWASP ASVS 4.0 level 2 and
+   MASVS 2.
+2. Every server and app source file read line by line.
+3. Tools: `cargo audit`, `cargo deny`, clippy with pedantic and restriction
+   lints, property tests over every parser (24,000 cases), 40,000 random
+   packets and strings at the app, and `gitleaks` over the whole git history
+   and the working tree.
+4. The real Docker stack started on the test machine (Postgres, Redis,
+   LiveKit, Caddy and the server) and attacked from outside, then rebuilt and
+   attacked again.
+5. A real LiveKit server attacked with the tokens Tapri hands out.
+6. Floods against the local copy: 3,000 slow connections, a 5 MB body, JSON
+   nested 100,000 deep, parallel request races.
+
+| Severity | Found | Fixed |
+|---|---|---|
+| Critical | 2 | 2 |
+| High | 2 | 2 |
+| Medium | 5 | 5 |
+| Low | 6 | 6 |
+
+Tests after round 3: server 45 unit, 11 API, 5 billing, 6 deploy-file, 8
+property and 40 attack tests (5 new `r3_...`); app 50. All pass.
+
+### The deploy
+
+**V50. The database was open to the internet with the password "chat".
+Critical.**
+`docker-compose.yml` published Postgres on every network address, and the
+password defaulted to `chat`. Docker opens published ports past ufw, the
+usual Ubuntu firewall. On a server, anyone could have read every account, report
+transcript and match. Live: I logged in to the running stack's database from
+outside the containers with `chat` / `chat`.
+Fix: Postgres has no published port, and the stack won't start without a
+`POSTGRES_PASSWORD`. Tests: `only_caddy_and_livekit_media_face_the_internet`,
+`no_default_database_password` (`server/tests/deploy.rs`).
+
+**V51. Redis was open to the internet with no password. Critical.**
+Live: from outside, Redis answered `CONFIG GET` and `CLIENT LIST`, which is
+enough for well-known ways to take over the machine.
+Fix: Redis is gone. One LiveKit node doesn't need it. Test:
+`only_caddy_and_livekit_media_face_the_internet`.
+
+**V52. LiveKit's secret was in the public repo. High.**
+`deploy/livekit.yaml` held the key and secret, and the repo is public. If the
+file wasn't edited before launch, anyone could make their own tokens. Live,
+against a real LiveKit with that secret, I listed every room, saw who was in
+each one. The same secret can remove people from rooms and join any room with
+a free seat.
+Fix: LiveKit now reads its key from `LIVEKIT_KEYS`, filled from `deploy/.env`,
+the same key the server signs with and the one prod refuses to leave as a
+placeholder. Re-attack: a token made with the old secret gets "invalid API
+key". Test: `livekit_secrets_stay_out_of_the_repo`.
+
+**V53. The deploy had no HTTPS. High.**
+The server (8080) and LiveKit (7880) were published as plain HTTP and WS. The
+docs mentioned Caddy, but there was none. Sign-in codes and sessions would
+have crossed the internet unencrypted unless you added a proxy yourself.
+Fix: Caddy now sits in front with automatic certificates, HSTS and its own
+header and body limits. Only ports 80, 443, 7881 and LiveKit's UDP range are
+published. Re-attack: the full chat works over `wss://` through Caddy, and a
+made-up `X-Forwarded-For` still runs into the per-address limit after 10
+codes. Test: `caddy_sets_the_forwarded_address_and_header_deadlines`.
+
+**V54. Slow connections could be held open forever. Medium.**
+Neither the server nor Caddy's plain-HTTP redirect had a deadline for request
+headers. Live, before: 3,000 connections trickling headers were all still open
+after 16 seconds, with no end in sight; enough of them use up the server's
+file handles and stop it. After: none of 3,000 were left on the server after
+16 seconds, and none of 300 on each of Caddy's two ports after 15.
+Fix: the server has its own accept loop with a 10-second header deadline, a
+cap of 10,000 connections and 64 per address when it faces the internet
+directly; Caddy has 10-second header deadlines on both ports. Tests:
+`slow_headers_are_cut_off`, `one_address_cant_hold_every_connection`.
+
+**V55. Release APKs fell back to the public debug key. Medium.**
+Without `key.properties`, a release build was quietly signed with Android's
+debug key, which anyone can use. Someone could then ship a look-alike update
+that installs over it for anyone who sideloaded.
+Fix: release builds now stop with an error unless a real key is set
+(`-PallowDebugSigning=true` for a local test only). Test: `R3: release builds
+refuse the public debug signing key`. I couldn't run Gradle here.
+
+**V56. LiveKit logged who met whom, with their network addresses. Medium.**
+At its default log level LiveKit wrote both people's ids and their IP
+addresses on every join, and Docker kept logs forever. That's a second,
+unmanaged copy of the match record, with more in it, outside the 90-day rule.
+I checked the logs: no message text was in them.
+Fix: LiveKit logs warnings only, and every container's logs rotate at 3 × 10
+MB. Tests: `livekit_secrets_stay_out_of_the_repo`, `logs_dont_grow_forever`.
+
+**V58. The server ran as root with a writable disk. Low.**
+Fix: a normal user, a read-only filesystem, no Linux capabilities, no
+privilege escalation. Checked in the running stack (`uid=10001`, writes
+refused). Test: `the_server_runs_as_a_normal_user_in_a_locked_box`.
+
+### Privacy
+
+**V57. The privacy page didn't match what's kept. Medium.**
+It said Tapri keeps "a scrambled form of your number" and your birth year.
+In fact the number and the full date of birth are stored encrypted, phone ids
+and a hash of the number outlive deletion (round 2), and a report nobody
+handled kept its transcript forever.
+Fix: the page now lists what is kept and for how long, and transcripts are
+deleted after 30 days even if a report is never handled. Tests:
+`r3_the_privacy_page_says_what_is_really_kept`,
+`r3_report_transcripts_are_gone_after_30_days_even_if_unhandled`.
+
+What I confirmed is not stored: chat text appears nowhere on the server, in
+Postgres, in the server's logs, in LiveKit's logs or in Redis (checked on the
+running stack after a chat). The app has no crash reporter. LiveKit doesn't
+record (no egress configured).
+
+**V60. Database errors could log the values they failed on. Low.**
+Postgres error text can quote the row, such as a purchase token or device id.
+Fix: only the error code, constraint and kind are logged. No separate test.
+
+### Moderation
+
+**V64. Nothing recorded what the admin dashboard did. Medium.**
+With one shared admin token, there was no way to see who read transcripts,
+banned someone or changed a flag, or from where.
+Fix: reading reports or grievances, resolving reports, unbanning and flag
+changes each write a line with the time and address to `admin_audit`. Test:
+`r3_every_moderator_action_is_logged_with_where_it_came_from`.
+
+**V61. Parallel reports beat the 10-a-day cap. Low.**
+Live in a test: 12 reports sent at the same moment all got in.
+Fix: the cap is also kept in memory, where checking and counting is one step.
+Test: `r3_parallel_reports_cant_pass_the_daily_cap`.
+
+### Server and app
+
+**V59. Calls to LiveKit, MSG91 and Google had no time limit. Low.**
+One slow service would have held requests open and used up the database pool.
+Fix: 5-second connect and 10-second total limits. No separate test.
+
+**V62. A typo in a flag's settings could hand out coins. Low.**
+A negative boost price added coins, and a huge reward setting could overflow.
+Fix: every number read from flag settings is kept in range. Test:
+`r3_a_mistyped_negative_boost_price_doesnt_hand_out_coins`.
+
+**V63. My round 2 hang-up could look like the other person leaving. Low.**
+Hanging up fires LiveKit's "disconnected" event, which the app could take for
+the other person going and report as such.
+Fix: the chat ends before the hang-up. Test: `R3: our own hang-up is not
+taken for the other person leaving` (it fails on the round 2 order).
+
+### Tools that found nothing
+
+- `gitleaks` over all 8 commits and the working tree: no secrets in git. Five
+  hits were PEM headers inside Flutter's build cache, which isn't committed.
+- `cargo deny`: advisories, sources (crates.io only) and licences all pass.
+  `cargo audit`: nothing that's built.
+- Property tests: no input crashed a parser or broke a promise (phones,
+  nicknames, regions, tags, the text filter, X-Forwarded-For, ad callbacks,
+  Google's key file). The app's packet decoder and filter survived 40,000
+  random inputs.
+- Clippy pedantic and restriction lints: no reachable panics from input; the
+  risky casts were in flag settings (V62).
+- Fuzzing every endpoint with odd JSON: no server errors (V45 still holds).
+- A 5 MB body is refused; JSON nested 100,000 deep gets a clean 422.
+
+### Coverage
+
+| Area | How it was tested | Result | Not covered here, and why |
+|---|---|---|---|
+| Sign-in and codes | Code review, parallel scripts, address rotation, property tests | Held (rounds 1-3) | Real MSG91: needs your account |
+| Sessions and admin auth | Code review, token tampering, lockout tests | Held | — |
+| Access to other people's data | Every route read; cross-user calls in tests | Held | — |
+| Matching, skips, limits | Concurrent scripts, a real LiveKit for presence | Held after V29-V31 | — |
+| Coins, Plus, refunds | Race tests, fake Play verifier | Held after V44, V62 | Real Google Play: needs your Play Console |
+| Ad rewards | Signed callbacks with test keys | Held after V42 | Real AdMob callbacks: needs your AdMob account |
+| Moderation and reports | Throwaway accounts, same-phone reporters, races | Held after V33, V61, V64 | — |
+| Input handling | Fuzzing every endpoint, property tests, NUL, nesting | Held | — |
+| LiveKit tokens and rooms | A real LiveKit server in Docker, Python client | Held; secret moved (V52) | Media over UDP and TURN, LiveKit's own resilience |
+| Deploy and network | The real stack in Docker, attacked from outside | Fixed V50-V54, V56, V58 | A real VPS firewall and DNS; the server image build (the test machine's Docker can't reach Debian or crates.io, so the image was built from the same binary) |
+| Floods | 3,000 slow connections, big and deep bodies | Fixed V54 | Traffic from many machines at once; bandwidth floods |
+| Secrets | gitleaks on history and tree, manual search | None in git | The built APK (no Android SDK here) |
+| Android app | Code and config review, Flutter tests | Fixed V55, V63 | Decompiling a real APK, the merged manifest from plugins, screenshot blocking on a device, storage on a rooted phone |
+| Privacy | Database, logs, LiveKit logs and Redis checked after a chat | No chat text anywhere; V56, V57 fixed | The DPDP and IT Rules fit: needs your lawyer |
+| Dependencies | cargo audit, cargo deny, flutter pub outdated | Clean | Dart has no advisory database to check against |
+
+### Blind spots that remain
+
+- **No real phone.** Everything Android was checked from the code and config.
+  Nothing here ran on a device, and no APK was built or decompiled.
+- **No real third-party services.** MSG91, Google Play, AdMob and Google's
+  signing keys were all stand-ins.
+- **One machine.** Large floods from many sources, and UDP media floods at
+  LiveKit, can't be simulated here; a host firewall and a provider's DDoS
+  protection cover those.
+- **No hosted code scanner.** Semgrep's rule registry is blocked from the test
+  machine, so static analysis was clippy, the audit tools and reading.
+- **People.** A moderator with the admin token can still do anything the
+  dashboard allows; the audit log only records it (C1 in the threat model).
+
 ## What you need to set before launch
 
 1. `APP_ENV=prod` and real values for every `CHANGE_ME` in `deploy/.env`.
@@ -553,3 +757,9 @@ phone here.
 9. A Play Console service account with access to voided purchases, so refunds
    are taken back.
 10. Later: Google Play Integrity on sign-in (see B1).
+11. `POSTGRES_PASSWORD`, `TAPRI_DOMAIN` and `LIVEKIT_DOMAIN` in `deploy/.env`,
+    both domains pointed at the server, and only ports 80, 443, 7881 and
+    50000-50100/udp open in the server's firewall.
+12. A release signing key in `app/android/key.properties`.
+13. The grievance officer's details, and the lawyer's view on whether the IT
+    Rules' 180-day record keeping conflicts with deleting the number at once.

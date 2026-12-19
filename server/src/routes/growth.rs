@@ -28,6 +28,12 @@ async fn require(state: &AppState, u: &UserRow, key: &str) -> AppResult<serde_js
     Ok(v.config)
 }
 
+/// A whole number from a flag's settings, kept in a sane range. An admin typo
+/// (a negative boost price, a huge reward) can't hand out coins or overflow.
+pub fn cfg_int(cfg: &Value, key: &str, default: i32, min: i32, max: i32) -> i32 {
+    cfg.get(key).and_then(Value::as_i64).map(|v| v.clamp(i64::from(min), i64::from(max)) as i32).unwrap_or(default).clamp(min, max)
+}
+
 /// A paused account (a report is being checked) can't reach anyone new or old.
 fn not_paused(u: &UserRow) -> AppResult<()> {
     if u.status == "paused" {
@@ -76,8 +82,8 @@ pub async fn claim_rewarded_skips(State(state): State<AppState>, ActiveUser(u): 
 
 /// Add one ad's worth of skips, within the day's cap, in one statement.
 async fn grant_rewarded(state: &AppState, user: Uuid, cfg: &Value) -> AppResult<i32> {
-    let per_ad = cfg.get("skips_per_ad").and_then(|v| v.as_i64()).unwrap_or(5) as i32;
-    let max = cfg.get("max_per_day").and_then(|v| v.as_i64()).unwrap_or(4) as i32;
+    let per_ad = cfg_int(cfg, "skips_per_ad", 5, 1, 50);
+    let max = cfg_int(cfg, "max_per_day", 4, 0, 50);
     let today = (Utc::now() + Duration::minutes(330)).date_naive();
     let row: Option<(i32,)> = sqlx::query_as(
         "INSERT INTO daily_usage (user_id, day, skips, rewarded_skips) VALUES ($1, $2, 0, $3)
@@ -134,7 +140,7 @@ pub async fn admob_ssv(State(state): State<AppState>, uri: axum::http::Uri) -> A
 
 pub async fn claim_streak(State(state): State<AppState>, ActiveUser(u): ActiveUser) -> AppResult<Json<Value>> {
     let cfg = require(&state, &u, "daily_streaks").await?;
-    let per_day = cfg.get("coins_per_day").and_then(|v| v.as_i64()).unwrap_or(10) as i32;
+    let per_day = cfg_int(&cfg, "coins_per_day", 10, 0, 1000);
     let today = (Utc::now() + Duration::minutes(330)).date_naive();
     // Claim the day and add the coins together; a second claim in parallel
     // finds the day already taken and adds nothing.
@@ -341,8 +347,8 @@ pub async fn send_gift(
 
 pub async fn buy_boost(State(state): State<AppState>, ActiveUser(u): ActiveUser) -> AppResult<Json<Value>> {
     let cfg = require(&state, &u, "boost").await?;
-    let cost = cfg.get("cost_coins").and_then(|v| v.as_i64()).unwrap_or(50) as i32;
-    let minutes = cfg.get("minutes").and_then(|v| v.as_i64()).unwrap_or(30);
+    let cost = cfg_int(&cfg, "cost_coins", 50, 1, 100_000);
+    let minutes = i64::from(cfg_int(&cfg, "minutes", 30, 1, 24 * 60));
     let balance = change_coins(&state, u.id, -cost, "boost", None).await?;
     let until = Utc::now() + Duration::minutes(minutes);
     sqlx::query("UPDATE users SET boost_until = $2 WHERE id = $1").bind(u.id).bind(until).execute(&state.db).await?;

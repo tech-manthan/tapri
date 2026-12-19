@@ -833,3 +833,88 @@ async fn r2_the_birth_date_is_written_once_even_in_parallel(db: PgPool) {
     let results = futures::future::join_all(writes).await;
     assert_eq!(results.iter().filter(|(s, _)| *s == StatusCode::OK).count(), 1, "{results:?}");
 }
+
+// =====================================================================
+// Round 3.
+// =====================================================================
+
+#[sqlx::test(migrations = "./migrations")]
+async fn r3_parallel_reports_cant_pass_the_daily_cap(db: PgPool) {
+    let t = build(db, |_| {}, None);
+    let (a, _) = adult(&t.app, "9100003001", "Asha").await;
+    // Twelve people Asha has chatted with, all reported at the same moment.
+    let mut ids = vec![];
+    for i in 0..12 {
+        let (p, p_id) = adult(&t.app, &format!("91000030{:02}", 10 + i), &format!("Person{i}")).await;
+        pair(&t.app, &p, &a).await;
+        sqlx::query("UPDATE match_log SET ended_at = now()").execute(&t.db).await.unwrap();
+        ids.push(p_id);
+    }
+    let tries = ids.into_iter().map(|id| {
+        let app = t.app.clone();
+        let a = a.clone();
+        async move { call(&app, "POST", "/v1/reports", Some(&a), Some(json!({ "reported_user_id": id, "reason": "spam", "also_block": false }))).await }
+    });
+    futures::future::join_all(tries).await;
+    let n: (i64,) = sqlx::query_as("SELECT count(*) FROM reports").fetch_one(&t.db).await.unwrap();
+    assert!(n.0 <= 10, "{} reports got through", n.0);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn r3_report_transcripts_are_gone_after_30_days_even_if_unhandled(db: PgPool) {
+    let t = build(db, |_| {}, None);
+    let (a, _) = adult(&t.app, "9100003101", "Asha").await;
+    let (b, b_id) = adult(&t.app, "9100003102", "Bilal").await;
+    let room = pair(&t.app, &a, &b).await;
+    call(&t.app, "POST", "/v1/reports", Some(&a), Some(json!({ "room_id": room, "reported_user_id": b_id, "reason": "spam",
+        "messages": [{ "from": "them", "text": "hello" }] }))).await;
+    sqlx::query("UPDATE reports SET created_at = now() - interval '31 days'").execute(&t.db).await.unwrap();
+    tapri_server::run_retention(&t.db).await.unwrap();
+    let m: (Option<Value>,) = sqlx::query_as("SELECT messages FROM reports").fetch_one(&t.db).await.unwrap();
+    assert!(m.0.is_none());
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn r3_the_privacy_page_says_what_is_really_kept(db: PgPool) {
+    let t = build(db, |_| {}, None);
+    let res = t.app.clone().oneshot(Request::builder().uri("/privacy").body(Body::empty()).unwrap()).await.unwrap();
+    let html = String::from_utf8_lossy(&res.into_body().collect().await.unwrap().to_bytes()).to_string();
+    // Before: "a scrambled form of your number", though the number is stored encrypted.
+    assert!(html.contains("phone number, encrypted"), "{html}");
+    assert!(html.contains("date of birth, encrypted"));
+    assert!(html.contains("after 30 days at the latest"));
+    assert!(html.contains("When you delete your account"));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn r3_a_mistyped_negative_boost_price_doesnt_hand_out_coins(db: PgPool) {
+    let t = build(db, |_| {}, None);
+    sqlx::query("UPDATE feature_flags SET enabled = true, tier = 'free', config = '{\"cost_coins\": -500, \"minutes\": -10}' WHERE key = 'boost'")
+        .execute(&t.db)
+        .await
+        .unwrap();
+    let (a, _) = adult(&t.app, "9100003201", "Asha").await;
+    let (s, v) = call(&t.app, "POST", "/v1/boost", Some(&a), None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "with 0 coins and a price of at least 1, boost is refused: {v}");
+    let (_, me) = call(&t.app, "GET", "/v1/me", Some(&a), None).await;
+    assert_eq!(me["coins"], 0, "before the fix a negative price added 500 coins");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn r3_every_moderator_action_is_logged_with_where_it_came_from(db: PgPool) {
+    let t = build(db, |_| {}, None);
+    let (a, _) = adult(&t.app, "9100003301", "Asha").await;
+    let (b, b_id) = adult(&t.app, "9100003302", "Bilal").await;
+    let room = pair(&t.app, &a, &b).await;
+    let (_, r) = call(&t.app, "POST", "/v1/reports", Some(&a), Some(json!({ "room_id": room, "reported_user_id": b_id, "reason": "spam" }))).await;
+    let ip = "198.51.100.77";
+    call_ip(&t.app, ip, "GET", "/v1/admin/reports?status=open", Some(ADMIN), None).await;
+    call_ip(&t.app, ip, "POST", &format!("/v1/admin/reports/{}/resolve", r["id"].as_str().unwrap()), Some(ADMIN), Some(json!({ "action": "ban", "ban_days": 7 }))).await;
+    call_ip(&t.app, ip, "POST", &format!("/v1/admin/users/{b_id}/unban"), Some(ADMIN), None).await;
+    call_ip(&t.app, ip, "PATCH", "/v1/admin/flags/boost", Some(ADMIN), Some(json!({ "enabled": true }))).await;
+    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as("SELECT action, ip, target FROM admin_audit ORDER BY at").fetch_all(&t.db).await.unwrap();
+    let actions: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+    assert_eq!(actions, ["view_reports", "resolve_report", "unban", "update_flag"]);
+    assert!(rows.iter().all(|r| r.1 == ip));
+    assert_eq!(rows[2].2.as_deref(), Some(b_id.as_str()));
+}

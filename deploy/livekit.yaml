@@ -1,15 +1,11 @@
-# Self-hosted LiveKit. The key and secret here must match LIVEKIT_API_KEY and
-# LIVEKIT_API_SECRET in deploy/.env. Replace both before using a real server.
+# Self-hosted LiveKit, one node. The API key and secret come from the
+# LIVEKIT_KEYS environment variable (see docker-compose.yml), never from here.
 port: 7880
 rtc:
   tcp_port: 7881
   port_range_start: 50000
   port_range_end: 50100
   use_external_ip: false
-redis:
-  address: redis:6379
-keys:
-  devkey: CHANGE_ME_livekit_secret_at_least_32_chars_long
 room:
   # Only the Tapri server creates rooms. A leaked join token can't be used to
   # open a room of its own, and nobody can join a room the server didn't make.
@@ -17,4 +13,6 @@ room:
   empty_timeout: 30
   max_participants: 2
 logging:
-  level: info
+  # At "info" LiveKit logs every join with both people's ids and network
+  # addresses, a second copy of who-talked-to-whom. Warnings only.
+  level: warn

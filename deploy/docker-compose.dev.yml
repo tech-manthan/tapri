@@ -1,0 +1,11 @@
+# Laptop only: reach the server and LiveKit directly, on this machine only.
+#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.dev.yml --env-file deploy/.env up -d --build
+services:
+  server:
+    ports: ["127.0.0.1:8080:8080"]
+    environment:
+      TRUST_PROXY: "false"
+  livekit:
+    ports: ["127.0.0.1:7880:7880"]
+  caddy:
+    profiles: ["prod"]

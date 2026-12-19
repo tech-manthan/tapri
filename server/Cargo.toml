@@ -39,7 +39,11 @@ regex = "1"
 once_cell = "1"
 p256 = { version = "0.14", features = ["ecdsa", "pem"] }
 
-[dev-dependencies]
+hyper = { version = "1", features = ["server", "http1", "http2"] }
 tower = { version = "0.5", features = ["util"] }
+hyper-util = { version = "0.1", features = ["server-auto", "tokio", "http1", "http2"] }
+
+[dev-dependencies]
+proptest = "1"
 http-body-util = "0.1"
 futures = "0.3"

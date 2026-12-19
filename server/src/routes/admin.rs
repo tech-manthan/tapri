@@ -36,7 +36,7 @@ pub struct FlagPatch {
 
 pub async fn update_flag(
     State(state): State<AppState>,
-    _: Admin,
+    admin: Admin,
     Path(key): Path<String>,
     AppJson(p): AppJson<FlagPatch>,
 ) -> AppResult<Json<Value>> {
@@ -82,7 +82,10 @@ pub async fn update_flag(
     .await?;
     state.flags.invalidate();
     match row {
-        Some(f) => Ok(Json(json!({ "flag": f }))),
+        Some(f) => {
+            admin.audit(&state, "update_flag", Some(key.clone()), json!({ "enabled": f.enabled, "tier": f.tier, "rollout_percent": f.rollout_percent, "config": f.config })).await;
+            Ok(Json(json!({ "flag": f })))
+        }
         None => Err(AppError::not_found("No such flag.")),
     }
 }
@@ -114,7 +117,7 @@ struct ReportRow {
     resolution: Option<String>,
 }
 
-pub async fn list_reports(State(state): State<AppState>, _: Admin, Query(q): Query<ReportQuery>) -> AppResult<Json<Value>> {
+pub async fn list_reports(State(state): State<AppState>, admin: Admin, Query(q): Query<ReportQuery>) -> AppResult<Json<Value>> {
     let rows: Vec<ReportRow> = sqlx::query_as(
         "SELECT r.id, r.room_id, r.reporter, r.reported, u.nickname AS reported_nickname, u.karma AS reported_karma,
                 (SELECT count(*) FROM reports x WHERE x.reported = r.reported AND x.id <> r.id) AS previous_reports,
@@ -127,6 +130,8 @@ pub async fn list_reports(State(state): State<AppState>, _: Admin, Query(q): Que
     .bind(&q.status)
     .fetch_all(&state.db)
     .await?;
+    // Reading transcripts is itself worth a line in the log.
+    admin.audit(&state, "view_reports", None, json!({ "status": q.status, "count": rows.len() })).await;
     Ok(Json(json!({ "reports": rows, "now": Utc::now() })))
 }
 
@@ -183,7 +188,7 @@ pub async fn ban_user(state: &AppState, user: Uuid, reason: &str, days: Option<i
 
 pub async fn resolve_report(
     State(state): State<AppState>,
-    _: Admin,
+    admin: Admin,
     Path(id): Path<Uuid>,
     AppJson(r): AppJson<Resolve>,
 ) -> AppResult<Json<Value>> {
@@ -224,6 +229,7 @@ pub async fn resolve_report(
     .bind(reported)
     .execute(&state.db)
     .await?;
+    admin.audit(&state, "resolve_report", Some(id.to_string()), json!({ "action": r.action, "reported": reported, "ban_days": r.ban_days })).await;
     Ok(Json(json!({ "status": new_status })))
 }
 
@@ -241,7 +247,7 @@ pub async fn list_bans(State(state): State<AppState>, _: Admin) -> AppResult<Jso
 }
 
 /// Lift every ban for this user (account, phone and devices).
-pub async fn unban_user(State(state): State<AppState>, _: Admin, Path(user): Path<Uuid>) -> AppResult<Json<Value>> {
+pub async fn unban_user(State(state): State<AppState>, admin: Admin, Path(user): Path<Uuid>) -> AppResult<Json<Value>> {
     let reason: Option<(String,)> = sqlx::query_as("SELECT reason FROM bans WHERE user_id = $1 AND reason = 'under_18' LIMIT 1")
         .bind(user)
         .fetch_optional(&state.db)
@@ -251,16 +257,18 @@ pub async fn unban_user(State(state): State<AppState>, _: Admin, Path(user): Pat
     }
     let n = sqlx::query("DELETE FROM bans WHERE user_id = $1").bind(user).execute(&state.db).await?.rows_affected();
     sqlx::query("UPDATE users SET status = 'active' WHERE id = $1 AND status = 'banned'").bind(user).execute(&state.db).await?;
+    admin.audit(&state, "unban", Some(user.to_string()), json!({ "lifted": n })).await;
     Ok(Json(json!({ "lifted": n })))
 }
 
-pub async fn list_grievances(State(state): State<AppState>, _: Admin) -> AppResult<Json<Value>> {
+pub async fn list_grievances(State(state): State<AppState>, admin: Admin) -> AppResult<Json<Value>> {
     let rows: Vec<(Uuid, String, String, String, String, DateTime<Utc>)> = sqlx::query_as(
         "SELECT id, contact, category, message, status, created_at FROM grievances
           WHERE status <> 'resolved' ORDER BY created_at ASC LIMIT 200",
     )
     .fetch_all(&state.db)
     .await?;
+    admin.audit(&state, "view_grievances", None, json!({ "count": rows.len() })).await;
     Ok(Json(json!({ "grievances": rows.into_iter().map(|r| json!({
         "id": r.0, "contact": r.1, "category": r.2, "message": r.3, "status": r.4, "created_at": r.5,
         "acknowledge_by": r.5 + Duration::hours(24), "resolve_by": r.5 + Duration::days(15)
@@ -276,7 +284,7 @@ pub struct GrievanceUpdate {
 
 pub async fn update_grievance(
     State(state): State<AppState>,
-    _: Admin,
+    admin: Admin,
     Path(id): Path<Uuid>,
     AppJson(g): AppJson<GrievanceUpdate>,
 ) -> AppResult<Json<Value>> {
@@ -290,6 +298,7 @@ pub async fn update_grievance(
     if n == 0 {
         return Err(AppError::not_found("No such grievance."));
     }
+    admin.audit(&state, "update_grievance", Some(id.to_string()), json!({ "status": g.status })).await;
     Ok(Json(json!({ "status": g.status })))
 }
 

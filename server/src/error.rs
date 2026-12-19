@@ -50,8 +50,26 @@ impl IntoResponse for AppError {
 
 impl From<sqlx::Error> for AppError {
     fn from(e: sqlx::Error) -> Self {
-        tracing::error!(error = %e, "database error");
+        // A database error's text can quote the row it failed on (a purchase
+        // token, a device id). Log what kind of error it was, not the values.
+        match &e {
+            sqlx::Error::Database(d) => tracing::error!(code = ?d.code(), constraint = ?d.constraint(), kind = ?d.kind(), "database error"),
+            other => tracing::error!(kind = %error_kind(other), "database error"),
+        }
         AppError::internal("Something went wrong. Try again.")
+    }
+}
+
+fn error_kind(e: &sqlx::Error) -> &'static str {
+    match e {
+        sqlx::Error::RowNotFound => "row_not_found",
+        sqlx::Error::PoolTimedOut => "pool_timed_out",
+        sqlx::Error::PoolClosed => "pool_closed",
+        sqlx::Error::Io(_) => "io",
+        sqlx::Error::Tls(_) => "tls",
+        sqlx::Error::Protocol(_) => "protocol",
+        sqlx::Error::ColumnDecode { .. } | sqlx::Error::Decode(_) => "decode",
+        _ => "other",
     }
 }
 

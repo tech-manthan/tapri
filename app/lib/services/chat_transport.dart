@@ -273,7 +273,13 @@ class LoopbackTransport implements ChatTransport {
   bool hungUp = false;
 
   @override
-  Future<void> hangUp() async => hungUp = true;
+  Future<void> hangUp() async {
+    hungUp = true;
+    // Like LiveKit, our own hang-up shows up as a "disconnected" event, and it
+    // arrives before the hang-up call returns.
+    if (!_events.isClosed) _events.add(const PeerLeft('disconnected'));
+    await Future<void>.delayed(Duration.zero);
+  }
 
   @override
   Future<void> sendGift(String key) async {
