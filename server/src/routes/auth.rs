@@ -20,7 +20,9 @@ use crate::validate::normalize_phone;
 const CODE_TTL_MINUTES: i64 = 5;
 const MAX_SENDS_PER_WINDOW: i32 = 3;
 const SEND_WINDOW_MINUTES: i64 = 15;
-const MAX_ATTEMPTS: i32 = 5;
+/// Wrong tries per code. Kept low because an attacker can spread guesses over
+/// many numbers; see docs/security/report.md (round 2).
+const MAX_ATTEMPTS: i32 = 3;
 
 #[derive(Deserialize)]
 pub struct OtpRequest {
@@ -41,7 +43,7 @@ pub async fn is_banned(state: &AppState, phone_hash: Option<&[u8]>, device_id: O
 
 /// Most codes one number can be sent in a day, and most code tries in a day.
 const MAX_SENDS_PER_DAY: i32 = 10;
-const MAX_TRIES_PER_DAY: i32 = 20;
+const MAX_TRIES_PER_DAY: i32 = 10;
 
 fn otp_limit_error(wait: u64) -> AppError {
     AppError::too_many("otp_limit", "Too many codes sent. Wait a few minutes and try again.", Some(wait))
@@ -55,9 +57,12 @@ fn otp_limit_error(wait: u64) -> AppError {
 pub async fn send_code(state: &AppState, phone_raw: &str) -> AppResult<String> {
     let phone = normalize_phone(phone_raw)
         .ok_or_else(|| AppError::bad_request("bad_phone", "Enter a 10-digit Indian mobile number."))?;
-    if !state.limiter.check("otp-global", state.cfg.otp_global_per_min, Duration::from_secs(60)) {
+    if state.limiter.count("otp-global-day", Duration::from_secs(86_400)) >= state.cfg.otp_global_per_day
+        || !state.limiter.check("otp-global", state.cfg.otp_global_per_min, Duration::from_secs(60))
+    {
         return Err(AppError::too_many("busy", "Too many requests. Try again in a minute.", Some(60)));
     }
+    state.limiter.check("otp-global-day", usize::MAX, Duration::from_secs(86_400));
     let ph = state.crypto.hash(&phone);
     let code = state.otp.make_code();
     let code_hash = state.crypto.hash_code(&ph, &code);
@@ -216,10 +221,27 @@ pub async fn verify_otp(State(state): State<AppState>, ClientIp(ip): ClientIp, A
         }
         Some((id, _, ver)) => (id, ver, false),
         None => {
+            // One sign-up per phone at a time, so parallel sign-ups can't all
+            // pass the accounts-per-phone count before any of them is saved.
+            let mut tx = state.db.begin().await?;
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtext('device:' || $1))").bind(device).execute(&mut *tx).await?;
             let known: (i64,) = sqlx::query_as("SELECT count(DISTINCT user_id) FROM devices WHERE device_id = $1")
                 .bind(device)
-                .fetch_one(&state.db)
+                .fetch_one(&mut *tx)
                 .await?;
+            let deleted: (i64,) = sqlx::query_as(
+                "SELECT count(*) FROM account_deletions WHERE phone_hash = $1 AND deleted_at > now() - interval '24 hours'",
+            )
+            .bind(&ph)
+            .fetch_one(&mut *tx)
+            .await?;
+            if deleted.0 > 0 {
+                return Err(AppError::too_many(
+                    "recently_deleted",
+                    "This number deleted a Tapri account in the last 24 hours. You can sign up again tomorrow.",
+                    Some(24 * 3600),
+                ));
+            }
             if known.0 >= state.cfg.max_accounts_per_device {
                 return Err(AppError::too_many(
                     "device_limit",
@@ -232,8 +254,14 @@ pub async fn verify_otp(State(state): State<AppState>, ClientIp(ip): ClientIp, A
                 .bind(id)
                 .bind(&ph)
                 .bind(state.crypto.encrypt(&phone))
-                .execute(&state.db)
+                .execute(&mut *tx)
                 .await?;
+            sqlx::query("INSERT INTO devices (device_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+                .bind(device)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
             (id, 0, true)
         }
     };

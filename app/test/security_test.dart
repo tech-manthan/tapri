@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tapri/config.dart';
 import 'package:tapri/core/models.dart';
@@ -55,5 +57,27 @@ void main() {
     expect(AppConfig.checkApiUrl('http://10.0.2.2:8080', release: false), isNull);
     expect(AppConfig.checkApiUrl('ftp://x', release: false), isNotNull);
     expect(AppConfig.checkApiUrl('nonsense', release: true), isNotNull);
+  });
+
+  // Round 2.
+
+  test('R2: leaving hangs up straight after the goodbye', () async {
+    final (mine, theirs) = LoopbackTransport.pair();
+    final a = ChatController(match: match(), transport: mine);
+    await a.start();
+    await pump();
+    expect(mine.hungUp, isFalse);
+    await a.leave('skip');
+    expect(mine.hungUp, isTrue, reason: 'staying in the room would make the other person look like the one who left');
+    a.dispose();
+  });
+
+  test('R2: Android blocks screenshots and screen recording of chats', () {
+    final activity = File('android/app/src/main/kotlin/in/tapri/tapri/MainActivity.kt').readAsStringSync();
+    expect(activity, contains('FLAG_SECURE'));
+    final manifest = File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+    expect(manifest, contains('android:allowBackup="false"'));
+    expect(manifest, contains('android:usesCleartextTraffic="false"'));
+    expect(RegExp('android:exported="true"').allMatches(manifest).length, 1, reason: 'only the launcher screen');
   });
 }

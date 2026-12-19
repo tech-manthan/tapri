@@ -1,6 +1,11 @@
 # Tapri security review
 
-December 2026. I attacked my own copy of Tapri the way an outsider would: the
+Two rounds. Round 1 (V1 to V28) is below; round 2 (V29 to V49), a deeper attack
+that chained problems together, follows it.
+
+## Round 1
+
+December 18, 2026. I attacked my own copy of Tapri the way an outsider would: the
 Rust server, the Flutter app, the LiveKit setup and the deploy files. Every
 attack ran against local copies on a cloud test machine (Postgres, the server
 with the dev SMS provider, fake LiveKit and Play services). Nothing touched a
@@ -308,6 +313,227 @@ These are known and left as they are, with the reason.
 - **A10. `livekit/livekit-server:latest` in docker-compose.** Pin a version
   before launch so an update can't change behaviour without you knowing.
 
+## Round 2
+
+December 19, 2026. A second attack, as a more patient attacker: chaining small
+gaps, rotating addresses, racing requests, faking what the app sends, and
+fuzzing every endpoint with odd JSON. Same setup as round 1: my own copy on the
+cloud test machine, fake LiveKit, fake Play and fake AdMob keys, nothing live.
+
+Five of the attacks below worked against the running server before the fix
+and failed when re-run after it (scripts kept outside the repo): V29, V32,
+V38, V39 and V45. The rest were found by reading the code and proven in tests.
+
+| Severity | Found | Fixed | Left as known risks |
+|---|---|---|---|
+| High | 3 | 3 | 0 |
+| Medium | 9 | 9 | 0 |
+| Low | 9 | 9 | 6 smaller risks, listed below |
+
+Tests after round 2: server 43 unit, 11 API, 5 billing and 35 attack tests
+(19 new, named `r2_...` in `server/tests/security.rs`); app 46 (2 new in
+`app/test/security_test.dart`). All pass.
+
+### Skips and chats
+
+**V29. Never pressing Skip meant never using a skip. High.**
+The skip charge only happened on "leave". A modified app could just ask for a
+new match while the old chat was still open. Live: six matches in a row, still
+20 skips left, and six chats left open forever.
+Fix: starting a new match ends the live one, and that counts as leaving it. A
+match that was found while you weren't looking is handed to you instead of
+being dropped, and cancelling closes it so the other person isn't left in an
+empty room. Tests: `r2_starting_a_new_match_without_leaving_still_uses_a_skip`,
+`r2_a_match_found_while_away_is_handed_over_or_closed`.
+
+**V30. My round 1 skip fix charged the wrong person. Medium.**
+When someone skipped, their phone said goodbye but stayed in the room for a
+moment. If the other phone's "they left" reached the server first, the server
+saw the skipper still there and charged the person left behind. A modified app
+could do this on purpose: send a goodbye, stay connected, and make the other
+person pay.
+Fix: the app now hangs up straight after the goodbye. On "they left" the server
+waits up to 3 seconds for it to come true. If the other person is still there
+after that, nobody pays, until the same person has been part of 3 such
+disputes in a day; then they pay. Tests:
+`r2_the_one_who_skips_pays_not_the_one_left_behind`,
+`r2_a_false_they_left_stops_being_free`,
+`R2: leaving hangs up straight after the goodbye`.
+
+**V31. Someone who never joined the room made the other person pay. Medium.**
+A modified app could take a match (and see the other profile) without ever
+connecting. The other person waited, pressed Skip and lost a skip.
+Fix: skipping someone who isn't in the room costs you nothing. If they still
+haven't turned up after 20 seconds, it's their skip. Tests:
+`r2_someone_who_never_turns_up_pays_for_it`,
+`r2_a_no_show_after_the_grace_time_is_the_no_shows_skip`.
+
+### Getting around moderation
+
+**V32. Deleting the account escaped a pause. High.**
+An account paused for a nudity report could be deleted from the app, and the
+same number could sign up again at once with a clean, active account. Live:
+paused, deleted, signed up again and matched within seconds. Deleting also
+reset the accounts-per-phone count and the day's skips.
+Fix: if a report is open or the account is paused, deleting bans the number
+and its phones for 30 days. Any deletion keeps the number from making a new
+account for 24 hours. The phone ids stay, so the accounts-per-phone limit
+holds. Only the keyed hash of the number is kept, for 30 days at most.
+Tests: `r2_deleting_the_account_doesnt_escape_a_pause`,
+`r2_deleting_and_rejoining_doesnt_reset_todays_skips`.
+
+**V33. A throwaway account could pause anyone. High.**
+Round 1 kept "one severe report pauses at once". A minutes-old account could
+report "nudity" with a made-up transcript and take the other person off the
+app. Two numbers on one phone counted as two different reporters.
+Fix: one severe report pauses at once only from an account older than a day
+whose reports haven't been thrown out in the last 30 days. Otherwise the report
+goes to the front of the moderation queue. For the two-reporter rule, accounts
+on the same phone count once, and at least one of them must have that standing.
+Test: `r2_a_brand_new_account_cant_pause_anyone_with_one_report`.
+
+**V34. A new account on the same phone got round a block. Medium.**
+Blocks were per account. Someone you blocked could make a second account on
+the same phone and be matched with you again.
+Fix: a block covers every account on the blocked person's phones.
+Test: `r2_a_block_covers_new_accounts_on_the_same_phone`.
+
+**V35. Paused accounts could still reach friends. Low.**
+Fix: a paused account can't open friend chats or send friend requests.
+Test: `r2_paused_accounts_cant_reach_friends`.
+
+**V36. Bans and pauses didn't end live chats. Low.**
+Fix: a ban, a pause or an account deletion ends every chat the person is in.
+Test: `r2_a_ban_ends_the_chat_theyre_in`.
+
+**V37. Blocking or unfriending left the private room open. Low.**
+A friend room stayed up, and a token from the last few minutes could rejoin it.
+Fix: blocking or unfriending takes the shared room down. Test: in
+`r2_paused_accounts_cant_reach_friends`.
+
+### Sign-in
+
+**V38. A new IPv6 address per request reset the per-address limits. Medium.**
+A cheap server gets a whole /64 of IPv6 addresses, which is 2^64 of them. Live:
+40 codes sent from one /64, against a limit of 10.
+Fix: IPv6 addresses count per /64. Tests:
+`r2_a_new_ipv6_address_per_request_doesnt_reset_the_limit`,
+`ipv6_counts_per_slash_64`.
+
+**V39. Parallel sign-ups beat the 3-accounts-per-phone limit. Medium.**
+Live: 6 accounts made on one phone at once.
+Fix: sign-ups on one phone take turns. Test:
+`r2_parallel_sign_ups_on_one_phone_stop_at_the_limit`.
+
+**V40. Guessing codes spread across many numbers. Medium.**
+The per-number limits hold, but an attacker can ask for codes for many numbers
+and guess a few times on each. With 5 tries per code and 20 a day, spending the
+whole default text budget could take over a few accounts a day.
+Fix: 3 tries per code and 10 a day per number. The server sends at most 60
+texts a minute and 20,000 a day by default (`OTP_GLOBAL_PER_MIN`,
+`OTP_GLOBAL_PER_DAY`), which also caps the SMS bill. What's left is under one
+account a week even if an attacker uses the whole budget, and doing that would
+also stop real sign-ups, so you'd notice. See B1.
+Tests: `parallel_wrong_codes_get_three_tries_in_all`,
+`r2_the_server_wide_daily_text_cap_holds`.
+
+**V41. The birth date could be written twice at once. Low.**
+Two requests at the same moment could both see "no date yet".
+Fix: the row is locked while the date is checked and written.
+Test: `r2_the_birth_date_is_written_once_even_in_parallel`.
+
+### Money
+
+**V42. AdMob callbacks from other apps' ads were accepted. Medium.**
+Google signs reward callbacks for every app on AdMob. Someone could point a
+rewarded ad in their own app at Tapri's callback address with their Tapri
+account as the user, and get skips without watching Tapri's ads.
+Fix: a callback counts only for Tapri's own ad unit (`ADMOB_SSV_AD_UNIT`).
+Prod won't start with server-side checks on and no ad unit set.
+Tests: `r2_ad_rewards_from_someone_elses_ad_unit_are_refused`,
+`only_our_ad_unit_counts`.
+
+**V43. Junk callbacks made the server fetch Google's keys every time. Low.**
+Fix: Google's key file is fetched again at most every 10 minutes. Test:
+`unknown_key_ids_dont_make_us_fetch_googles_keys_each_time`.
+
+**V44. Refunds kept Plus and coins, and renewals were refused. Medium.**
+Someone could buy coins, spend them, and get a refund from Google, keeping
+what they bought. Separately, a renewed subscription keeps its purchase token,
+so the app's check after a renewal was refused as "already used" and Plus
+would have stopped after the first month for paying users.
+Fix: every hour the server asks Google which purchases were refunded or
+charged back, ends Plus at once and takes back the coins (never below zero;
+coins already spent are logged). The buyer can check their own subscription
+token again to extend Plus; nobody else can.
+Tests: `r2_refunded_purchases_are_taken_back`, and the renewal step in
+`admin_flags_and_paid_features`.
+
+### The server and the app
+
+**V45. NUL characters caused server errors. Low.**
+Fuzzing every endpoint found 3 that returned errors from the database on text
+with a NUL character. Nothing leaked, but it was noise in the logs and an easy
+way to make errors. Live after the fix: no server errors across the fuzz run.
+Fix: request bodies and form fields with NUL are refused up front.
+Test: `r2_nul_characters_get_a_clean_error_not_a_crash`.
+
+**V46. Friends list kept absent friends in the queue. Low.**
+Checking whether a friend was waiting counted as them still being there, so a
+friend who had closed the app could be matched with strangers who then sat in
+an empty room. Fix: the check only looks. Test:
+`looking_at_the_queue_doesnt_keep_someone_in_it`.
+
+**V47. No time limit on requests. Low.**
+Fix: a request taking over 20 seconds is ended. This is a setting, so there's
+no separate test.
+
+**V48. One secret could be reused for two jobs. Low.**
+Fix: prod won't start if the session, phone, admin and LiveKit secrets aren't
+all different. Test: `prod_refuses_one_secret_for_two_jobs`.
+
+**V49. Chats and video calls could be screenshotted and recorded. Medium.**
+A stranger's face or messages could be captured and shared without them knowing.
+Fix: the Android app blocks screenshots and screen recording, and shows blank
+in the recent-apps list. Test: `R2: Android blocks screenshots and screen
+recording of chats` checks the setting is in place. I couldn't run it on a
+phone here.
+
+### Checked and found fine
+
+- **SQL injection:** every query uses bound values; none is built from input.
+- **Admin page and web pages:** every value from users is escaped, including
+  report transcripts, nicknames and grievance text.
+- **Reaching other people's things by id:** reports need a real match,
+  blocks, friends and leave only touch your own rows, and friend rooms need a
+  friendship. Admin routes all need the admin token.
+- **Session tokens:** signed with HS256 only; a LiveKit token can't be used as
+  a session and the other way round.
+- **LiveKit:** tokens are for one room, for 5 minutes, two people at most, and
+  only the tracks of that chat type.
+- **Chat packets:** the app drops packets over 8 KB, cuts messages at 1,000
+  characters, ignores unknown gifts and limits gift lines to one every 2 s.
+- **Coins and gifts:** spending is one atomic update with the balance check.
+
+### Round 2 known risks
+
+- **B1. Code guessing at scale.** V40 makes it slow, not impossible. Google
+  Play Integrity on the sign-in screen would stop scripted sign-ups; it needs
+  your Play Console.
+- **B2. Disputed endings.** Each person gets up to 3 "we can't tell who's
+  lying" chat endings a day without paying a skip.
+- **B3. Quick skips of a no-show.** If you skip within 20 seconds, the person
+  who never joined doesn't pay. They do see your nickname and interests, as
+  any match does.
+- **B4. The web delete page can be made to send codes from visitors'
+  browsers** by another site. The per-number limits still hold, and the code
+  is needed to delete anything.
+- **B5. Recycled phone numbers.** Whoever gets a number that used to be a
+  Tapri user's can sign in to that account. Indian carriers reissue numbers
+  after a few months of no use.
+- **B6. Screenshots on rooted phones,** or a second camera, can still capture
+  a chat. Blocking them in the app is what's possible.
+
 ## What you need to set before launch
 
 1. `APP_ENV=prod` and real values for every `CHANGE_ME` in `deploy/.env`.
@@ -317,5 +543,13 @@ These are known and left as they are, with the reason.
 4. Your own LiveKit key and secret (not `devkey`), with `auto_create` left off.
 5. In the AdMob console, set the rewarded ad's server-side verification URL to
    `https://your-domain/v1/rewards/admob-ssv`, then set
-   `REWARDED_SSV_REQUIRED=true`.
+   `REWARDED_SSV_REQUIRED=true` and `ADMOB_SSV_AD_UNIT` to your rewarded ad
+   unit's number.
 6. A release `API_URL` that starts with https.
+7. Different values for `JWT_SECRET`, `PHONE_PEPPER`, `ADMIN_TOKEN` and
+   `LIVEKIT_API_SECRET`.
+8. `OTP_GLOBAL_PER_MIN` and `OTP_GLOBAL_PER_DAY` sized to what you're happy to
+   spend on texts.
+9. A Play Console service account with access to voided purchases, so refunds
+   are taken back.
+10. Later: Google Play Integrity on sign-in (see B1).

@@ -178,11 +178,12 @@ impl RoomService for HttpRoomService {
 }
 
 /// Used in tests: records calls and does nothing. `present` is who
-/// `participants` reports as still in every room (nobody by default).
+/// `participants` reports as still in every room; when it's `None` the check
+/// fails, as if LiveKit couldn't be reached.
 #[derive(Default)]
 pub struct FakeRoomService {
     pub calls: std::sync::Mutex<Vec<String>>,
-    pub present: std::sync::Mutex<Vec<String>>,
+    pub present: std::sync::Mutex<Option<Vec<String>>>,
 }
 
 #[async_trait]
@@ -196,7 +197,7 @@ impl RoomService for FakeRoomService {
         Ok(())
     }
     async fn participants(&self, _name: &str) -> Result<Vec<String>, String> {
-        Ok(self.present.lock().unwrap().clone())
+        self.present.lock().unwrap().clone().ok_or_else(|| "no LiveKit in tests".into())
     }
 }
 

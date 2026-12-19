@@ -161,6 +161,13 @@ impl Matcher {
         })
     }
 
+    /// Whether a user is in the queue right now. Unlike `touch`, it doesn't
+    /// count as them still being there.
+    pub fn is_waiting(&self, user: Uuid) -> bool {
+        let now = Instant::now();
+        self.inner.lock().unwrap().queue.iter().any(|w| w.ticket.user_id == user && now.duration_since(w.last_seen) < TICKET_TTL)
+    }
+
     pub fn cancel(&self, user: Uuid) -> bool {
         let mut inner = self.inner.lock().unwrap();
         let before = inner.queue.len();
@@ -300,6 +307,23 @@ mod tests {
             languages: vec!["Hindi".into()],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn looking_at_the_queue_doesnt_keep_someone_in_it() {
+        let m = Matcher::new();
+        let w = t(&["Music"]);
+        let id = w.user_id;
+        m.join(w);
+        assert!(m.is_waiting(id));
+        assert!(!m.is_waiting(Uuid::new_v4()));
+        // is_waiting must not refresh last_seen the way touch does.
+        {
+            let mut inner = m.inner.lock().unwrap();
+            inner.queue[0].last_seen = Instant::now() - TICKET_TTL - Duration::from_secs(1);
+        }
+        assert!(!m.is_waiting(id), "a phone that stopped polling isn't waiting");
+        assert!(!m.is_waiting(id), "and asking again doesn't bring it back");
     }
 
     #[test]

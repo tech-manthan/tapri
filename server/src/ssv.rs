@@ -43,13 +43,25 @@ pub struct GoogleSsvKeys {
     pub url: String,
     pub client: reqwest::Client,
     pub cache: Mutex<HashMap<String, VerifyingKey>>,
+    /// When Google's key file was last fetched. An unknown key id fetches it
+    /// again at most every 10 minutes, so junk callbacks can't make us hammer it.
+    pub fetched: Mutex<Option<std::time::Instant>>,
 }
+
+const REFETCH_EVERY: std::time::Duration = std::time::Duration::from_secs(600);
 
 #[async_trait]
 impl SsvKeys for GoogleSsvKeys {
     async fn key(&self, key_id: &str) -> Result<VerifyingKey, String> {
         if let Some(k) = self.cache.lock().unwrap().get(key_id) {
             return Ok(*k);
+        }
+        {
+            let mut last = self.fetched.lock().unwrap();
+            if last.map(|t| t.elapsed() < REFETCH_EVERY).unwrap_or(false) {
+                return Err("unknown SSV key id".into());
+            }
+            *last = Some(std::time::Instant::now());
         }
         let v: serde_json::Value = self.client.get(&self.url).send().await.map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
         let keys = parse_keys(&v);
@@ -74,6 +86,9 @@ impl SsvKeys for StaticSsvKeys {
 pub struct Reward {
     pub transaction_id: String,
     pub user_id: String,
+    /// The ad unit the reward came from. Google signs callbacks for every app
+    /// that uses AdMob, so this must be checked against our own ad unit.
+    pub ad_unit: String,
 }
 
 /// Check one callback's raw query string. Google signs every byte before
@@ -101,17 +116,27 @@ pub async fn verify(keys: &dyn SsvKeys, raw_query: &str) -> Result<Reward, Strin
 
     let mut transaction_id = None;
     let mut user_id = None;
+    let mut ad_unit = None;
     for pair in message.split('&') {
         match pair.split_once('=') {
             Some(("transaction_id", v)) => transaction_id = Some(v.to_string()),
             Some(("user_id", v)) => user_id = Some(v.to_string()),
+            Some(("ad_unit", v)) => ad_unit = Some(v.to_string()),
             _ => {}
         }
     }
     Ok(Reward {
         transaction_id: transaction_id.filter(|t| !t.is_empty() && t.len() <= 128).ok_or("no transaction id")?,
         user_id: user_id.filter(|u| !u.is_empty()).ok_or("no user id")?,
+        ad_unit: ad_unit.unwrap_or_default(),
     })
+}
+
+/// Whether a callback's ad unit is ours. `ours` may be the full id
+/// (ca-app-pub-123/456) or just the number after the slash, as AdMob sends it.
+pub fn ad_unit_matches(ours: &str, got: &str) -> bool {
+    let tail = |s: &str| s.rsplit('/').next().unwrap_or("").to_string();
+    !ours.is_empty() && !got.is_empty() && tail(ours) == tail(got)
 }
 
 #[cfg(test)]
@@ -134,13 +159,50 @@ pub mod tests {
         (sk, StaticSsvKeys(m))
     }
 
+    #[test]
+    fn only_our_ad_unit_counts() {
+        assert!(ad_unit_matches("ca-app-pub-3940256099942544/5224354917", "5224354917"));
+        assert!(ad_unit_matches("5224354917", "5224354917"));
+        assert!(!ad_unit_matches("5224354917", "1111111111"));
+        assert!(!ad_unit_matches("", "5224354917"), "nothing set means nothing is accepted");
+        assert!(!ad_unit_matches("5224354917", ""));
+    }
+
+    #[tokio::test]
+    async fn unknown_key_ids_dont_make_us_fetch_googles_keys_each_time() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let hits = Arc::new(AtomicUsize::new(0));
+        let h = hits.clone();
+        let app = axum::Router::new().route(
+            "/keys",
+            axum::routing::get(move || {
+                h.fetch_add(1, Ordering::SeqCst);
+                async { axum::Json(serde_json::json!({ "keys": [] })) }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let keys = GoogleSsvKeys {
+            url: format!("http://{addr}/keys"),
+            client: reqwest::Client::builder().no_proxy().build().unwrap(),
+            cache: Default::default(),
+            fetched: Mutex::new(None),
+        };
+        for i in 0..20 {
+            assert!(keys.key(&format!("junk-{i}")).await.is_err());
+        }
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "one fetch, then wait 10 minutes");
+    }
+
     #[tokio::test]
     async fn accepts_googles_signature_and_rejects_changes() {
         let (sk, keys) = setup();
         let msg = "ad_network=5450213213286189855&ad_unit=1234&reward_amount=5&reward_item=skips&timestamp=1507770365237823&transaction_id=18fa792de1bca816048293fc71035638&user_id=abc";
         let q = sign(&sk, msg, "3335741209");
         let r = verify(&keys, &q).await.unwrap();
-        assert_eq!(r, Reward { transaction_id: "18fa792de1bca816048293fc71035638".into(), user_id: "abc".into() });
+        assert_eq!(r, Reward { transaction_id: "18fa792de1bca816048293fc71035638".into(), user_id: "abc".into(), ad_unit: "1234".into() });
 
         // Someone changes the user id after signing.
         let tampered = q.replace("user_id=abc", "user_id=xyz");

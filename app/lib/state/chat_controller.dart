@@ -187,6 +187,10 @@ class ChatController extends ChangeNotifier {
   Future<void> leave(String reason) async {
     if (phase == ChatPhase.ended) return;
     await transport.sendBye(reason);
+    // Hang up straight away. The server decides who used a skip partly by
+    // who is still in the room, so lingering after goodbye would make the
+    // other person look like the one who left.
+    await transport.hangUp();
     _end(reason);
   }
 

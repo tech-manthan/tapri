@@ -69,6 +69,16 @@ where
     type Rejection = AppError;
 
     async fn from_request(req: axum::extract::Request, state: &S) -> Result<Self, Self::Rejection> {
+        // Postgres can't store a NUL character in text, so a body with one
+        // would fail deep inside with a server error. Refuse it up front.
+        let (parts, body) = req.into_parts();
+        let bytes = axum::body::to_bytes(body, 256 * 1024)
+            .await
+            .map_err(|_| AppError::new(axum::http::StatusCode::PAYLOAD_TOO_LARGE, "bad_body", "The request is too large."))?;
+        if bytes.contains(&0) || bytes.windows(6).any(|w| w.eq_ignore_ascii_case(b"\\u0000")) {
+            return Err(AppError::bad_request("bad_body", "The request wasn't in the expected format."));
+        }
+        let req = axum::extract::Request::from_parts(parts, axum::body::Body::from(bytes));
         match axum::Json::<T>::from_request(req, state).await {
             Ok(axum::Json(v)) => Ok(AppJson(v)),
             Err(rejection) => {

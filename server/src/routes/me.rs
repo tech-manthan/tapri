@@ -88,7 +88,9 @@ pub async fn put_profile(
     let mut tx = state.db.begin().await?;
 
     if let Some(dob) = &p.date_of_birth {
-        let has_dob: (bool,) = sqlx::query_as("SELECT dob_enc IS NOT NULL FROM users WHERE id = $1")
+        // Locked for the rest of the transaction, so two requests at once can't
+        // both see "not set yet" and both write a date.
+        let has_dob: (bool,) = sqlx::query_as("SELECT dob_enc IS NOT NULL FROM users WHERE id = $1 FOR UPDATE")
             .bind(u.id)
             .fetch_one(&mut *tx)
             .await?;
@@ -207,10 +209,46 @@ pub async fn logout(State(state): State<AppState>, AuthUser(u): AuthUser) -> App
 
 /// Delete the account and its personal data. Bans stay (tied to the number's
 /// hash) and the 90-day match log stays, as the plan and the IT Rules require.
+/// The number's keyed hash is kept for 24 hours (30 days under review) so a
+/// deletion can't reset limits or escape a safety review.
 pub async fn delete_account(state: &AppState, id: Uuid) -> AppResult<()> {
     state.matcher.cancel(id);
     state.presence.remove(id);
+    crate::routes::matching::end_open_chats(state, id, "account_deleted").await?;
     let mut tx = state.db.begin().await?;
+    // Deleting must not be a way out of a safety review or today's limits:
+    // remember the number's hash for a day, and if a report is open or the
+    // account is paused, keep the number and its phones out for 30 days.
+    let row: Option<(Option<Vec<u8>>, String)> = sqlx::query_as("SELECT phone_hash, status FROM users WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some((phone_hash, status)) = row else { return Ok(()) };
+    let open: (i64,) = sqlx::query_as("SELECT count(*) FROM reports WHERE reported = $1 AND status = 'open'")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if let Some(ph) = &phone_hash {
+        sqlx::query("INSERT INTO account_deletions (phone_hash) VALUES ($1)").bind(ph).execute(&mut *tx).await?;
+    }
+    if status == "paused" || open.0 > 0 {
+        let until = chrono::Utc::now() + chrono::Duration::days(30);
+        sqlx::query("INSERT INTO bans (id, phone_hash, user_id, reason, expires_at) VALUES ($1, $2, $3, 'deleted_under_review', $4)")
+            .bind(Uuid::new_v4())
+            .bind(&phone_hash)
+            .bind(id)
+            .bind(until)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO bans (id, device_id, user_id, reason, expires_at)
+             SELECT gen_random_uuid(), device_id, $1, 'deleted_under_review', $2 FROM devices WHERE user_id = $1",
+        )
+        .bind(id)
+        .bind(until)
+        .execute(&mut *tx)
+        .await?;
+    }
     sqlx::query(
         "UPDATE users SET status = 'deleted', phone_hash = NULL, phone_enc = NULL, dob_enc = NULL, nickname = NULL,
            avatar = NULL, interests = '{}', languages = '{}', region = NULL, birth_year = NULL, coins = 0,
@@ -222,7 +260,8 @@ pub async fn delete_account(state: &AppState, id: Uuid) -> AppResult<()> {
     .await?;
     sqlx::query("DELETE FROM blocks WHERE blocker = $1 OR blocked = $1").bind(id).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM daily_usage WHERE user_id = $1").bind(id).execute(&mut *tx).await?;
-    sqlx::query("DELETE FROM devices WHERE user_id = $1").bind(id).execute(&mut *tx).await?;
+    // The phone ids stay (they hold no personal details), so deleting and
+    // re-registering doesn't reset the accounts-per-phone limit.
     sqlx::query("DELETE FROM friends WHERE user_a = $1 OR user_b = $1").bind(id).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM friend_requests WHERE from_user = $1 OR to_user = $1").bind(id).execute(&mut *tx).await?;
     tx.commit().await?;

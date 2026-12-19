@@ -23,6 +23,8 @@ pub const REPORT_REASONS: &[&str] = &[
 pub const PAUSE_NOW_REASONS: &[&str] = &["nudity", "sexual", "under_18"];
 /// Most reports one person can file in 24 hours.
 pub const MAX_REPORTS_PER_DAY: i64 = 10;
+/// How old a reporter's account must be before one severe report pauses someone.
+pub const TRUSTED_REPORTER_HOURS: i64 = 24;
 
 pub fn due_hours(reason: &str) -> i64 {
     match reason {
@@ -139,18 +141,27 @@ pub async fn create_report(
         // One report alone could be a grudge, so it pauses the other person only
         // for the most serious reasons, or once two different people report them
         // within a day. A paused or banned reporter can't pause anyone.
-        let reporters: (i64,) = sqlx::query_as(
-            "SELECT count(DISTINCT reporter) FROM reports WHERE reported = $1 AND status = 'open' AND created_at > now() - interval '24 hours'",
+        let reporters = independent_reporters(&state, req.reported_user_id).await?;
+        // A severe reason pauses at once only when the reporter has some
+        // standing: an account older than a day whose reports haven't been
+        // thrown out lately. Otherwise a new throwaway account and a made-up
+        // transcript could take anyone off the app. Their report still goes to
+        // the front of the queue (24-hour due time).
+        let dismissed: (i64,) = sqlx::query_as(
+            "SELECT count(*) FROM reports WHERE reporter = $1 AND status = 'dismissed' AND resolved_at > now() - interval '30 days'",
         )
-        .bind(req.reported_user_id)
+        .bind(u.id)
         .fetch_one(&state.db)
         .await?;
-        if u.status == "active" && (PAUSE_NOW_REASONS.contains(&req.reason.as_str()) || reporters.0 >= 2) {
+        let trusted = u.created_at < Utc::now() - Duration::hours(TRUSTED_REPORTER_HOURS) && dismissed.0 == 0;
+        let severe_now = PAUSE_NOW_REASONS.contains(&req.reason.as_str()) && trusted;
+        if u.status == "active" && (severe_now || reporters >= 2) {
             sqlx::query("UPDATE users SET status = 'paused' WHERE id = $1 AND status = 'active'")
                 .bind(req.reported_user_id)
                 .execute(&state.db)
                 .await?;
             state.matcher.cancel(req.reported_user_id);
+            crate::routes::matching::end_open_chats(&state, req.reported_user_id, "paused").await?;
         }
     }
     // Reporting ends the chat there and then, so the person reported can't
@@ -171,6 +182,36 @@ pub async fn create_report(
     Ok(Json(json!({ "reported": true, "id": id, "blocked": req.also_block })))
 }
 
+/// People who reported this user in the last day and count towards a pause:
+/// accounts on the same phone count once, and at least one of them must be a
+/// trusted reporter. Two throwaway numbers on one phone can't pause anyone.
+async fn independent_reporters(state: &AppState, reported: Uuid) -> AppResult<i64> {
+    let rows: Vec<(Uuid, chrono::DateTime<Utc>, Vec<String>, i64)> = sqlx::query_as(
+        "SELECT r.reporter, u.created_at,
+                COALESCE(array_agg(DISTINCT d.device_id) FILTER (WHERE d.device_id IS NOT NULL), '{}'),
+                (SELECT count(*) FROM reports x WHERE x.reporter = r.reporter AND x.status = 'dismissed'
+                   AND x.resolved_at > now() - interval '30 days')
+           FROM reports r JOIN users u ON u.id = r.reporter LEFT JOIN devices d ON d.user_id = r.reporter
+          WHERE r.reported = $1 AND r.status = 'open' AND r.created_at > now() - interval '24 hours'
+          GROUP BY r.reporter, u.created_at",
+    )
+    .bind(reported)
+    .fetch_all(&state.db)
+    .await?;
+    let mut seen: Vec<String> = Vec::new();
+    let mut count = 0;
+    let mut any_trusted = false;
+    for (_, created, devices, dismissed) in rows {
+        if devices.iter().any(|d| seen.contains(d)) {
+            continue;
+        }
+        seen.extend(devices);
+        count += 1;
+        any_trusted |= created < Utc::now() - Duration::hours(TRUSTED_REPORTER_HOURS) && dismissed == 0;
+    }
+    Ok(if any_trusted { count } else { 0 })
+}
+
 async fn block(state: &AppState, me: Uuid, other: Uuid) -> AppResult<()> {
     sqlx::query("INSERT INTO blocks (blocker, blocked) SELECT $1, $2 WHERE EXISTS (SELECT 1 FROM users WHERE id = $2) ON CONFLICT DO NOTHING")
         .bind(me)
@@ -184,7 +225,23 @@ async fn block(state: &AppState, me: Uuid, other: Uuid) -> AppResult<()> {
         .bind(other)
         .execute(&state.db)
         .await?;
+    close_friend_room(state, a, b);
     Ok(())
+}
+
+/// Take down the private room two friends share, so a block or unfriend ends a
+/// chat that's still open and an old token can't rejoin it.
+pub fn close_friend_room(state: &AppState, a: Uuid, b: Uuid) {
+    let (x, y) = if a < b { (a, b) } else { (b, a) };
+    let room = friend_room(x, y);
+    let rooms = state.rooms.clone();
+    tokio::spawn(async move {
+        let _ = rooms.delete_room(&room).await;
+    });
+}
+
+pub fn friend_room(x: Uuid, y: Uuid) -> String {
+    format!("f_{}_{}", x.simple(), y.simple())
 }
 
 #[derive(Debug, Deserialize)]
@@ -241,6 +298,9 @@ fn other() -> String {
 pub async fn file_grievance(state: &AppState, user: Option<Uuid>, req: &GrievanceRequest) -> AppResult<Uuid> {
     let contact = req.contact.trim();
     let message = req.message.trim();
+    if [contact, message, req.category.as_str()].iter().any(|t| t.contains('\0')) {
+        return Err(AppError::bad_request("bad_message", "Remove the unusual characters and try again."));
+    }
     if contact.is_empty() || contact.len() > 120 {
         return Err(AppError::bad_request("bad_contact", "Give an email or phone number we can reply to."));
     }

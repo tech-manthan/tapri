@@ -51,6 +51,10 @@ abstract class ChatTransport {
   Future<void> sendMessage(String id, String text, DateTime at);
   Future<void> sendTyping();
   Future<void> sendBye(String reason);
+
+  /// Leave the LiveKit room now, so the server sees we're gone as soon as we
+  /// say goodbye. Safe to call more than once; [close] still cleans up.
+  Future<void> hangUp();
   Future<void> sendGift(String key);
 
   /// Voice and video. A text chat's token can't publish media, so these only
@@ -179,6 +183,13 @@ class LiveKitChatTransport implements ChatTransport {
   }
 
   @override
+  Future<void> hangUp() async {
+    try {
+      await _room?.disconnect();
+    } catch (_) {}
+  }
+
+  @override
   Future<void> sendGift(String key) => _publish(ChatWire.gift(key));
 
   @override
@@ -257,6 +268,12 @@ class LoopbackTransport implements ChatTransport {
 
   @override
   Future<void> sendBye(String reason) async => other?._deliver(ChatWire.bye(reason));
+
+  /// Whether this side left the room.
+  bool hungUp = false;
+
+  @override
+  Future<void> hangUp() async => hungUp = true;
 
   @override
   Future<void> sendGift(String key) async {

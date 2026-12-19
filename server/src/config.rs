@@ -49,6 +49,12 @@ pub struct Config {
     /// When true, rewarded skips are only granted by AdMob's server-side
     /// verification callback, never by the app's own claim.
     pub rewarded_ssv_required: bool,
+    /// Most OTP SMS the whole server sends in 24 hours.
+    pub otp_global_per_day: usize,
+    /// The rewarded ad unit whose AdMob callbacks we accept (the number after
+    /// the slash in ca-app-pub-.../1234567890). Callbacks for any other ad unit,
+    /// such as one in someone else's app, are refused.
+    pub admob_ssv_ad_unit: String,
 }
 
 pub const PLACEHOLDER: &str = "CHANGE_ME";
@@ -84,8 +90,10 @@ impl Config {
             rules_version: var("RULES_VERSION", "1").parse().unwrap_or(1),
             cors_origin: var("CORS_ORIGIN", "*"),
             trust_proxy: var("TRUST_PROXY", "false") == "true",
-            otp_global_per_min: var("OTP_GLOBAL_PER_MIN", "300").parse().unwrap_or(300),
+            otp_global_per_min: var("OTP_GLOBAL_PER_MIN", "60").parse().unwrap_or(60),
             rewarded_ssv_required: var("REWARDED_SSV_REQUIRED", "false") == "true",
+            otp_global_per_day: var("OTP_GLOBAL_PER_DAY", "20000").parse().unwrap_or(20000),
+            admob_ssv_ad_unit: var("ADMOB_SSV_AD_UNIT", ""),
         };
         cfg.check_modes();
         if cfg.is_prod() {
@@ -142,6 +150,16 @@ impl Config {
         if self.livekit_api_key == "devkey" {
             panic!("LIVEKIT_API_KEY must be set to your own key when APP_ENV=prod");
         }
+        // One leaked secret mustn't unlock two systems.
+        let all = [&self.jwt_secret, &self.phone_pepper, &self.admin_token, &self.livekit_api_secret];
+        for (i, a) in all.iter().enumerate() {
+            if all[i + 1..].contains(a) {
+                panic!("JWT_SECRET, PHONE_PEPPER, ADMIN_TOKEN and LIVEKIT_API_SECRET must all be different");
+            }
+        }
+        if self.rewarded_ssv_required && self.admob_ssv_ad_unit.is_empty() {
+            panic!("ADMOB_SSV_AD_UNIT must be set when REWARDED_SSV_REQUIRED=true");
+        }
     }
 
     /// Settings used by tests.
@@ -157,6 +175,8 @@ impl Config {
         c.trust_proxy = true;
         c.otp_global_per_min = 2000;
         c.rewarded_ssv_required = false;
+        c.otp_global_per_day = 100_000;
+        c.admob_ssv_ad_unit = "5224354917".into();
         c
     }
 }
@@ -184,6 +204,23 @@ mod tests {
         c.livekit_api_secret = "d".repeat(32);
         c.data_key_hex = "ab".repeat(32);
         c.otp_provider = "msg91".into();
+        c.assert_prod_ready();
+    }
+
+    #[test]
+    #[should_panic(expected = "must all be different")]
+    fn prod_refuses_one_secret_for_two_jobs() {
+        let mut c = Config::for_tests("x");
+        c.env = "prod".into();
+        c.jwt_secret = "a".repeat(32);
+        c.phone_pepper = "b".repeat(32);
+        c.admin_token = "c".repeat(32);
+        c.livekit_api_secret = "a".repeat(32);
+        c.data_key_hex = "ab".repeat(32);
+        c.otp_provider = "msg91".into();
+        c.msg91_auth_key = "k".into();
+        c.msg91_template_id = "t".into();
+        c.livekit_api_key = "APIkey".into();
         c.assert_prod_ready();
     }
 

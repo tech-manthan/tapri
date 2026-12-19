@@ -202,6 +202,9 @@ async fn report_keeps_last_20_and_admin_bans(db: PgPool) {
     let (a, _) = adult(&app, "9000000011", "Asha", &["Cricket", "Music", "Movies"]).await;
     let (b, b_id) = adult(&app, "9000000012", "Bad", &["Cricket", "Coding", "Food"]).await;
     let (ma, _) = pair(&app, &a, &b).await;
+    // The reporter has had the app a while: one severe report from a day-old
+    // account pauses someone at once.
+    sqlx::query("UPDATE users SET created_at = now() - interval '3 days' WHERE nickname = 'Asha'").execute(&db).await.unwrap();
     let messages: Vec<Value> = (0..25).map(|i| json!({ "from": if i % 2 == 0 { "them" } else { "me" }, "text": format!("msg {i}") })).collect();
     let (s, v) = call(&app, "POST", "/v1/reports", Some(&a), Some(json!({
         "room_id": ma["room_id"], "reported_user_id": b_id, "reason": "sexual", "messages": messages
@@ -269,8 +272,13 @@ async fn admin_flags_and_paid_features(db: PgPool) {
     let (s, v) = call(&app, "POST", "/v1/purchases/verify", Some(&a), Some(json!({ "product_id": "plus_monthly", "purchase_token": "test_abc" }))).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["plus"], true);
+    // A subscription keeps its token when it renews, so the buyer can check it
+    // again; nobody else can use it.
     let (s, _) = call(&app, "POST", "/v1/purchases/verify", Some(&a), Some(json!({ "product_id": "plus_monthly", "purchase_token": "test_abc" }))).await;
-    assert_eq!(s, StatusCode::BAD_REQUEST, "same token can't be used twice");
+    assert_eq!(s, StatusCode::OK, "the buyer may check a renewal");
+    let (b, _) = adult(&app, "9000000032", "Bilal", &["Cricket", "Music", "Movies"]).await;
+    let (s, _) = call(&app, "POST", "/v1/purchases/verify", Some(&b), Some(json!({ "product_id": "plus_monthly", "purchase_token": "test_abc" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "someone else can't use the token");
     let (_, v) = call(&app, "GET", "/v1/config", Some(&a), None).await;
     assert_eq!(v["flags"]["interest_matching"]["locked"], false, "{v}");
     assert!(v["limits"]["skips_left"].is_null());

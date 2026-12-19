@@ -28,6 +28,12 @@ pub trait PurchaseVerifier: Send + Sync {
     /// [`account_tag`] of it to Play, and a real check refuses a purchase made
     /// under another account.
     async fn verify(&self, user: Uuid, product_id: &str, purchase_token: &str) -> Result<Verified, String>;
+
+    /// Purchase tokens Google says were refunded, charged back or cancelled
+    /// since `since_ms` (Unix milliseconds, at most 30 days back).
+    async fn voided(&self, _since_ms: i64) -> Result<Vec<String>, String> {
+        Ok(vec![])
+    }
 }
 
 /// Products the app sells. Prices live in Play Console; these are the ids.
@@ -250,6 +256,101 @@ impl PurchaseVerifier for GooglePlayVerifier {
             }
         }
     }
+
+    async fn voided(&self, since_ms: i64) -> Result<Vec<String>, String> {
+        // type=1 lists voided subscriptions as well as one-time products.
+        let mut out = Vec::new();
+        let mut page: Option<String> = None;
+        for _ in 0..20 {
+            let mut rest = format!("voidedpurchases?type=1&maxResults=1000&startTime={since_ms}");
+            if let Some(p) = &page {
+                if !safe_segment(p) {
+                    break;
+                }
+                rest.push_str(&format!("&token={p}"));
+            }
+            let v = self.get(&rest).await?;
+            for item in v["voidedPurchases"].as_array().into_iter().flatten() {
+                if let Some(t) = item["purchaseToken"].as_str() {
+                    out.push(t.to_string());
+                }
+            }
+            page = v["tokenPagination"]["nextPageToken"].as_str().map(String::from);
+            if page.is_none() {
+                break;
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Take back what refunded or charged-back purchases gave: Plus ends now and
+/// the coins come off the balance (never below zero). Each purchase once.
+/// Returns how many purchases were taken back.
+pub async fn take_back_voided(db: &sqlx::PgPool, verifier: &dyn PurchaseVerifier) -> Result<usize, String> {
+    let since = (Utc::now() - Duration::days(30)).timestamp_millis();
+    let tokens = verifier.voided(since).await?;
+    let mut n = 0;
+    for token in tokens {
+        let mut tx = db.begin().await.map_err(|e| e.to_string())?;
+        let row: Option<(Uuid, String, Option<i32>)> = sqlx::query_as(
+            "UPDATE purchases SET voided_at = now() WHERE purchase_token = $1 AND voided_at IS NULL RETURNING user_id, product_id, granted_coins",
+        )
+        .bind(&token)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+        let Some((user, product, coins)) = row else { continue };
+        match product_kind(&product) {
+            Some(Verified::Subscription { .. }) => {
+                sqlx::query("UPDATE users SET plus_until = LEAST(plus_until, now()) WHERE id = $1")
+                    .bind(user)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+            Some(Verified::Coins { amount }) => {
+                let take = coins.unwrap_or(amount);
+                let before: (i32,) = sqlx::query_as("SELECT coins FROM users WHERE id = $1 FOR UPDATE")
+                    .bind(user)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let taken = take.min(before.0);
+                sqlx::query("UPDATE users SET coins = coins - $2 WHERE id = $1").bind(user).bind(taken).execute(&mut *tx).await.map_err(|e| e.to_string())?;
+                sqlx::query("INSERT INTO coin_ledger (id, user_id, delta, reason, ref) VALUES ($1, $2, $3, 'refund', $4)")
+                    .bind(Uuid::new_v4())
+                    .bind(user)
+                    .bind(-taken)
+                    .bind(&product)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                if taken < take {
+                    tracing::warn!(%user, spent = take - taken, "refunded coins were already spent");
+                }
+            }
+            None => {}
+        }
+        tx.commit().await.map_err(|e| e.to_string())?;
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// Checks Google for refunds every hour.
+pub fn spawn_refund_sweep(db: sqlx::PgPool, verifier: Arc<dyn PurchaseVerifier>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(3600));
+        loop {
+            tick.tick().await;
+            match take_back_voided(&db, verifier.as_ref()).await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(n, "took back refunded purchases"),
+                Err(e) => tracing::warn!(error = %e, "refund check failed"),
+            }
+        }
+    });
 }
 
 #[cfg(test)]

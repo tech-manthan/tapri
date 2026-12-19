@@ -23,11 +23,27 @@ pub fn from_parts(headers: &HeaderMap, peer: Option<SocketAddr>, trust_proxy: bo
             .map(str::trim).rfind(|s| !s.is_empty())
         {
             if let Ok(ip) = last.parse::<std::net::IpAddr>() {
-                return ip.to_string();
+                return bucket(ip);
             }
         }
     }
-    peer.map(|p| p.ip().to_string()).unwrap_or_else(|| "unknown".into())
+    peer.map(|p| bucket(p.ip())).unwrap_or_else(|| "unknown".into())
+}
+
+/// The key a rate limit counts under. One IPv6 customer usually gets a whole
+/// /64 (2^64 addresses), so IPv6 counts per /64; otherwise an attacker could
+/// take a fresh address for every request.
+pub fn bucket(ip: std::net::IpAddr) -> String {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.to_string(),
+        std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => {
+                let s = v6.segments();
+                format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+            }
+        },
+    }
 }
 
 impl FromRequestParts<AppState> for ClientIp {
@@ -42,6 +58,16 @@ impl FromRequestParts<AppState> for ClientIp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ipv6_counts_per_slash_64() {
+        let a = bucket("2001:db8:1:2:aaaa::1".parse().unwrap());
+        let b = bucket("2001:db8:1:2:bbbb:cccc:dddd:eeee".parse().unwrap());
+        assert_eq!(a, b);
+        assert_ne!(a, bucket("2001:db8:1:3::1".parse().unwrap()));
+        assert_eq!(bucket("::ffff:10.1.2.3".parse().unwrap()), "10.1.2.3");
+        assert_eq!(bucket("10.1.2.3".parse().unwrap()), "10.1.2.3");
+    }
     use axum::http::HeaderValue;
 
     #[test]

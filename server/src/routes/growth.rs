@@ -28,6 +28,14 @@ async fn require(state: &AppState, u: &UserRow, key: &str) -> AppResult<serde_js
     Ok(v.config)
 }
 
+/// A paused account (a report is being checked) can't reach anyone new or old.
+fn not_paused(u: &UserRow) -> AppResult<()> {
+    if u.status == "paused" {
+        return Err(AppError::forbidden("paused", "Your account is paused while our safety team checks a report."));
+    }
+    Ok(())
+}
+
 async fn change_coins(state: &AppState, user: Uuid, delta: i32, reason: &str, r#ref: Option<&str>) -> AppResult<i32> {
     let mut tx = state.db.begin().await?;
     let row: Option<(i32,)> = sqlx::query_as("UPDATE users SET coins = coins + $2 WHERE id = $1 AND coins + $2 >= 0 RETURNING coins")
@@ -97,6 +105,12 @@ pub async fn admob_ssv(State(state): State<AppState>, uri: axum::http::Uri) -> A
         tracing::warn!(error = %e, "bad SSV callback");
         AppError::forbidden("bad_signature", "Not a valid AdMob callback.")
     })?;
+    // Google signs callbacks for every app on AdMob. Someone could point their
+    // own app's rewarded ad at this address with a Tapri account as the user.
+    if !crate::ssv::ad_unit_matches(&state.cfg.admob_ssv_ad_unit, &reward.ad_unit) {
+        tracing::warn!(ad_unit = %reward.ad_unit, "SSV callback for another ad unit");
+        return Err(AppError::forbidden("wrong_ad_unit", "Not a callback for Tapri's ad."));
+    }
     let user = Uuid::parse_str(&reward.user_id).map_err(|_| AppError::bad_request("bad_user", "Unknown user."))?;
     let u = load_user(&state, user).await.map_err(|_| AppError::bad_request("bad_user", "Unknown user."))?;
     // One grant per ad view, even if Google (or anyone) replays the callback.
@@ -210,7 +224,19 @@ pub async fn verify_purchase(
     .execute(&mut *tx)
     .await?;
     if claimed.rows_affected() == 0 {
-        return Err(AppError::bad_request("already_used", "This purchase was already added."));
+        // A subscription keeps its token when it renews, so the account that
+        // bought it may check it again to extend Plus. Anyone else, or a coin
+        // pack, gets "already used".
+        let owner: Option<(Uuid, String, Option<chrono::DateTime<Utc>>)> =
+            sqlx::query_as("SELECT user_id, product_id, voided_at FROM purchases WHERE purchase_token = $1 FOR UPDATE")
+                .bind(&req.purchase_token)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let renewal = matches!(&owner, Some((who, product, None)) if *who == u.id && *product == req.product_id
+            && matches!(crate::billing::product_kind(product), Some(Verified::Subscription { .. })));
+        if !renewal {
+            return Err(AppError::bad_request("already_used", "This purchase was already added."));
+        }
     }
     let verified = state
         .billing
@@ -224,9 +250,15 @@ pub async fn verify_purchase(
                 .bind(expires_at)
                 .execute(&mut *tx)
                 .await?;
+            sqlx::query("UPDATE purchases SET checked_at = now() WHERE purchase_token = $1").bind(&req.purchase_token).execute(&mut *tx).await?;
         }
         Verified::Coins { amount } => {
             sqlx::query("UPDATE users SET coins = coins + $2 WHERE id = $1").bind(u.id).bind(amount).execute(&mut *tx).await?;
+            sqlx::query("UPDATE purchases SET granted_coins = $2 WHERE purchase_token = $1")
+                .bind(&req.purchase_token)
+                .bind(amount)
+                .execute(&mut *tx)
+                .await?;
             sqlx::query("INSERT INTO coin_ledger (id, user_id, delta, reason, ref) VALUES ($1, $2, $3, 'purchase', $4)")
                 .bind(Uuid::new_v4())
                 .bind(u.id)
@@ -328,6 +360,7 @@ pub async fn request_friend(
     ActiveUser(u): ActiveUser,
     AppJson(req): AppJson<FriendRequest>,
 ) -> AppResult<Json<Value>> {
+    not_paused(&u)?;
     require(&state, &u, "add_friend").await?;
     let pair: Option<(Uuid, Uuid)> = sqlx::query_as(
         "SELECT user_a, user_b FROM match_log WHERE room_id = $1 AND started_at > now() - interval '1 day'",
@@ -382,7 +415,7 @@ pub async fn list_friends(State(state): State<AppState>, ActiveUser(u): ActiveUs
     .bind(u.id)
     .fetch_all(&state.db)
     .await?;
-    let online = |id: &Uuid| state.matcher.touch(*id).is_some();
+    let online = |id: &Uuid| state.matcher.is_waiting(*id);
     Ok(Json(json!({
         "friends": rows.iter().map(|(id, n, a, v)| json!({"id": id, "nickname": n, "avatar": a, "verified": v, "waiting": online(id)})).collect::<Vec<_>>()
     })))
@@ -395,6 +428,7 @@ pub async fn remove_friend(
 ) -> AppResult<Json<Value>> {
     let (x, y) = if u.id < other { (u.id, other) } else { (other, u.id) };
     sqlx::query("DELETE FROM friends WHERE user_a = $1 AND user_b = $2").bind(x).bind(y).execute(&state.db).await?;
+    crate::routes::safety::close_friend_room(&state, x, y);
     Ok(Json(json!({ "removed": true })))
 }
 
@@ -404,6 +438,7 @@ pub async fn chat_with_friend(
     ActiveUser(u): ActiveUser,
     Path(other): Path<Uuid>,
 ) -> AppResult<Json<Value>> {
+    not_paused(&u)?;
     require(&state, &u, "add_friend").await?;
     let (x, y) = if u.id < other { (u.id, other) } else { (other, u.id) };
     let ok: (i64,) = sqlx::query_as("SELECT count(*) FROM friends WHERE user_a = $1 AND user_b = $2").bind(x).bind(y).fetch_one(&state.db).await?;
@@ -411,7 +446,7 @@ pub async fn chat_with_friend(
         return Err(AppError::not_found("Not friends."));
     }
     // Stable room per pair so both phones meet in the same room.
-    let room = format!("f_{}_{}", x.simple(), y.simple());
+    let room = crate::routes::safety::friend_room(x, y);
     let _ = state.rooms.create_room(&room, 2).await;
     let token = state.minter.join_token(&room, &u.id.to_string(), u.nickname.as_deref().unwrap_or("Someone"), "text");
     Ok(Json(json!({ "room_id": room, "livekit_url": state.cfg.livekit_ws_url, "token": token })))

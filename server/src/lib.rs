@@ -45,6 +45,9 @@ pub fn build_app(state: AppState) -> Router {
     routes::router()
         .nest_service("/admin", ServeDir::new(format!("{static_dir}/admin")).append_index_html_on_directories(true))
         .layer(RequestBodyLimitLayer::new(256 * 1024))
+        // A request that takes this long is stuck or someone holding a
+        // connection open on purpose; let it go.
+        .layer(tower_http::timeout::TimeoutLayer::with_status_code(axum::http::StatusCode::REQUEST_TIMEOUT, Duration::from_secs(20)))
         // Browser hardening for the web pages and the admin dashboard; harmless
         // for the app's JSON calls.
         .layer(SetResponseHeaderLayer::overriding(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")))
@@ -70,6 +73,7 @@ pub async fn run_retention(db: &sqlx::PgPool) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM otp_codes WHERE window_start < now() - interval '1 day'").execute(db).await?;
     sqlx::query("DELETE FROM friend_requests WHERE created_at < now() - interval '7 days'").execute(db).await?;
     sqlx::query("DELETE FROM daily_usage WHERE day < (now() - interval '30 days')::date").execute(db).await?;
+    sqlx::query("DELETE FROM account_deletions WHERE deleted_at < now() - interval '30 days'").execute(db).await?;
     sqlx::query("UPDATE match_log SET ended_at = now(), end_reason = 'timeout' WHERE ended_at IS NULL AND started_at < now() - interval '6 hours'")
         .execute(db)
         .await?;

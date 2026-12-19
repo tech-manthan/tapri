@@ -50,6 +50,7 @@ async fn main() {
     let bind = cfg.bind_addr.clone();
     let state = AppState::new(db.clone(), cfg, otp, rooms, Arc::new(ScriptedBuddy), billing);
 
+    tapri_server::billing::spawn_refund_sweep(db.clone(), state.billing.clone());
     tapri_server::spawn_retention(db);
     let app = tapri_server::build_app(state);
     let listener = tokio::net::TcpListener::bind(&bind).await.expect("bind");

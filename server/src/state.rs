@@ -56,6 +56,7 @@ impl AppState {
             buddy,
             billing,
             ssv: Arc::new(crate::ssv::GoogleSsvKeys {
+                fetched: std::sync::Mutex::new(None),
                 url: std::env::var("ADMOB_SSV_KEYS_URL").unwrap_or_else(|_| crate::ssv::GOOGLE_KEYS_URL.into()),
                 client: reqwest::Client::new(),
                 cache: Default::default(),
