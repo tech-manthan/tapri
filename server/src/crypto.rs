@@ -51,6 +51,23 @@ impl Crypto {
         out
     }
 
+    /// Encrypts raw bytes (a verification selfie).
+    pub fn encrypt_bytes(&self, plain: &[u8]) -> Vec<u8> {
+        let mut nonce = [0u8; 12];
+        rand::thread_rng().fill_bytes(&mut nonce);
+        let mut out = nonce.to_vec();
+        out.extend(self.cipher.encrypt(Nonce::from_slice(&nonce), plain).expect("encryption"));
+        out
+    }
+
+    pub fn decrypt_bytes(&self, data: &[u8]) -> Option<Vec<u8>> {
+        if data.len() < 13 {
+            return None;
+        }
+        let (nonce, body) = data.split_at(12);
+        self.cipher.decrypt(Nonce::from_slice(nonce), body).ok()
+    }
+
     pub fn decrypt(&self, data: &[u8]) -> Option<String> {
         if data.len() < 13 {
             return None;

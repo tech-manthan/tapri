@@ -215,6 +215,7 @@ pub async fn delete_account(state: &AppState, id: Uuid) -> AppResult<()> {
     state.matcher.cancel(id);
     state.presence.remove(id);
     crate::routes::matching::end_open_chats(state, id, "account_deleted").await?;
+    crate::routes::safety::leave_all_rooms(state, id).await;
     let mut tx = state.db.begin().await?;
     // Deleting must not be a way out of a safety review or today's limits:
     // remember the number's hash for a day, and if a report is open or the

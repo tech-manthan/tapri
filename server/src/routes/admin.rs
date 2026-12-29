@@ -183,6 +183,7 @@ pub async fn ban_user(state: &AppState, user: Uuid, reason: &str, days: Option<i
     state.presence.remove(user);
     // A ban ends any chat they're in right now, not just future ones.
     crate::routes::matching::end_open_chats(state, user, "banned").await?;
+    crate::routes::safety::leave_all_rooms(state, user).await;
     Ok(())
 }
 

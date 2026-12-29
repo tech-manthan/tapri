@@ -90,6 +90,15 @@ pub async fn run_retention(db: &sqlx::PgPool) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM friend_requests WHERE created_at < now() - interval '7 days'").execute(db).await?;
     sqlx::query("DELETE FROM daily_usage WHERE day < (now() - interval '30 days')::date").execute(db).await?;
     sqlx::query("DELETE FROM account_deletions WHERE deleted_at < now() - interval '30 days'").execute(db).await?;
+    // Verification selfies are deleted once decided; undecided ones after 7 days.
+    sqlx::query("UPDATE verification_requests SET photo = NULL, status = 'rejected', decided_at = now() WHERE status IN ('started', 'pending') AND created_at < now() - interval '7 days'")
+        .execute(db)
+        .await?;
+    sqlx::query("DELETE FROM reconnect_requests WHERE created_at < now() - interval '1 hour'").execute(db).await?;
+    sqlx::query("DELETE FROM room_members WHERE joined_at < now() - interval '90 days'").execute(db).await?;
+    sqlx::query("DELETE FROM room_log WHERE created_at < now() - interval '90 days'").execute(db).await?;
+    sqlx::query("DELETE FROM photo_log WHERE created_at < now() - interval '30 days'").execute(db).await?;
+    sqlx::query("DELETE FROM game_rewards WHERE created_at < now() - interval '90 days'").execute(db).await?;
     sqlx::query("UPDATE match_log SET ended_at = now(), end_reason = 'timeout' WHERE ended_at IS NULL AND started_at < now() - interval '6 hours'")
         .execute(db)
         .await?;

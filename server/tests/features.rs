@@ -277,3 +277,355 @@ async fn two_accounts_on_one_phone_earn_nothing_from_each_other(db: PgPool) {
     assert_eq!(report(&t, &b, gid, 1, &ttt_win()).await["coins_won"], 0);
     assert_eq!(coins(&t, &aid).await, 0);
 }
+
+// ---- Icebreakers and the store ----
+
+#[sqlx::test(migrations = "./migrations")]
+async fn icebreakers_come_as_a_numbered_list(db: PgPool) {
+    let t = build(db, |_| {}, None);
+    let (a, _) = adult(&t.app, "9300000101", "Asha").await;
+    assert_eq!(call(&t.app, "GET", "/v1/icebreakers", Some(&a), None).await.0, StatusCode::FORBIDDEN);
+    on(&t, &["icebreakers"]).await;
+    let (s, v) = call(&t.app, "GET", "/v1/icebreakers", Some(&a), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(v["icebreakers"].as_array().unwrap().len() >= 15);
+    assert_eq!(v["icebreakers"][0]["id"], 0);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn store_items_cost_coins_once_and_only_owned_ones_can_be_worn(db: PgPool) {
+    let t = build(db, |_| {}, None);
+    let (a, aid) = adult(&t.app, "9300000201", "Asha").await;
+    let (b, _) = adult(&t.app, "9300000202", "Bilal").await;
+    assert_eq!(call(&t.app, "GET", "/v1/store", Some(&a), None).await.0, StatusCode::FORBIDDEN);
+    on(&t, &["themes_skins"]).await;
+    give_coins(&t, &aid, 100).await;
+    let (_, v) = call(&t.app, "GET", "/v1/store", Some(&a), None).await;
+    assert!(v["items"].as_array().unwrap().iter().all(|i| i["kind"] != "voice_filter"), "voice filters have their own flag");
+    // Wearing something not bought.
+    let (s, _) = call(&t.app, "PUT", "/v1/store/active", Some(&a), Some(json!({ "chat_skin": "skin_masala" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    // Ten buys at once pay once.
+    let buys = (0..10).map(|_| {
+        let app = t.app.clone();
+        let a = a.clone();
+        async move { call(&app, "POST", "/v1/store/buy", Some(&a), Some(json!({ "key": "skin_masala" }))).await }
+    });
+    let results = futures::future::join_all(buys).await;
+    assert_eq!(results.iter().filter(|(s, _)| *s == StatusCode::OK).count(), 1, "{results:?}");
+    assert_eq!(coins(&t, &aid).await, 70);
+    // A skin can't be worn as a theme, and a voice filter can't be bought while off.
+    let (s, _) = call(&t.app, "PUT", "/v1/store/active", Some(&a), Some(json!({ "profile_theme": "skin_masala" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = call(&t.app, "POST", "/v1/store/buy", Some(&a), Some(json!({ "key": "voice_robot" }))).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _) = call(&t.app, "PUT", "/v1/store/active", Some(&a), Some(json!({ "chat_skin": "skin_masala", "profile_theme": "theme_none" }))).await;
+    assert_eq!(s, StatusCode::OK);
+    // The other person sees it with the match.
+    let (_, w) = call(&t.app, "POST", "/v1/match/join", Some(&a), Some(json!({ "mode": "text" }))).await;
+    assert_eq!(w["status"], "waiting");
+    let (_, m) = call(&t.app, "POST", "/v1/match/join", Some(&b), Some(json!({ "mode": "text" }))).await;
+    assert_eq!(m["peer"]["skin"], "skin_masala", "{m}");
+    // Not enough coins.
+    give_coins(&t, &aid, 10).await;
+    let (_, v) = call(&t.app, "POST", "/v1/store/buy", Some(&a), Some(json!({ "key": "skin_diwali" }))).await;
+    assert_eq!(v["error"], "not_enough_coins");
+    let owned: (i64,) = sqlx::query_as("SELECT count(*) FROM user_items WHERE item_key = 'skin_diwali'").fetch_one(&t.db).await.unwrap();
+    assert_eq!(owned.0, 0, "a failed buy leaves nothing owned");
+}
+
+// ---- Timed events ----
+
+#[sqlx::test(migrations = "./migrations")]
+async fn events_match_only_people_in_the_same_event(db: PgPool) {
+    let t = build(db, |_| {}, None);
+    on(&t, &["timed_events"]).await;
+    let now = chrono::Utc::now();
+    let (s, v) = call(&t.app, "POST", "/v1/admin/events", Some(ADMIN), Some(json!({
+        "title": "Cricket night", "emoji": "🏏", "starts_at": now - chrono::Duration::minutes(5), "ends_at": now + chrono::Duration::hours(2)
+    }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let event = v["id"].as_str().unwrap().to_string();
+    let (s, _) = call(&t.app, "POST", "/v1/admin/events", Some(ADMIN), Some(json!({
+        "title": "Too long", "starts_at": now, "ends_at": now + chrono::Duration::days(30)
+    }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (a, _) = adult(&t.app, "9300000301", "Asha").await;
+    let (b, _) = adult(&t.app, "9300000302", "Bilal").await;
+    let (c, _) = adult(&t.app, "9300000303", "Chitra").await;
+    let (_, v) = call(&t.app, "GET", "/v1/events", Some(&a), None).await;
+    assert_eq!(v["events"][0]["live"], true);
+    let (_, w) = call(&t.app, "POST", "/v1/match/join", Some(&a), Some(json!({ "mode": "text", "event": event }))).await;
+    assert_eq!(w["status"], "waiting");
+    // Someone outside the event isn't matched with a.
+    let (_, w) = call(&t.app, "POST", "/v1/match/join", Some(&b), Some(json!({ "mode": "text" }))).await;
+    assert_eq!(w["status"], "waiting");
+    let (_, m) = call(&t.app, "POST", "/v1/match/join", Some(&c), Some(json!({ "mode": "text", "event": event }))).await;
+    assert_eq!(m["status"], "matched", "{m}");
+    // A made-up or finished event is refused.
+    let (s, _) = call(&t.app, "POST", "/v1/match/join", Some(&b), Some(json!({ "mode": "text", "event": uuid::Uuid::new_v4() }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (a2, _) = adult(&t.app, "9300000304", "Dev").await;
+    assert_eq!(call(&t.app, "GET", "/v1/events", Some(&a2), None).await.0, StatusCode::OK);
+    let (s, _) = call(&t.app, "GET", "/v1/events", Some(&a2), Some(json!({}))).await;
+    assert_eq!(s, StatusCode::OK);
+}
+
+// ---- Karma ----
+
+#[sqlx::test(migrations = "./migrations")]
+async fn a_good_long_chat_earns_karma_up_to_the_cap(db: PgPool) {
+    let t = build(db, |_| {}, None);
+    on(&t, &["karma_score"]).await;
+    flag(&t, "karma_score", json!({ "config": {"min_chat_seconds": 120, "max_per_day": 2} })).await;
+    let (a, aid) = adult(&t.app, "9300000401", "Asha").await;
+    let (b, _) = adult(&t.app, "9300000402", "Bilal").await;
+    sqlx::query("UPDATE users SET karma = 80").execute(&t.db).await.unwrap();
+    let karma = |id: String| {
+        let db = t.db.clone();
+        async move { sqlx::query_as::<_, (i32,)>("SELECT karma FROM users WHERE id = $1::uuid").bind(id).fetch_one(&db).await.unwrap().0 }
+    };
+    // A short chat earns nothing.
+    let room = pair(&t.app, &a, &b).await;
+    call(&t.app, "POST", "/v1/match/leave", Some(&a), Some(json!({ "room_id": room, "reason": "left" }))).await;
+    assert_eq!(karma(aid.clone()).await, 80);
+    // Long chats with three new people: only two count today.
+    for i in 0..3 {
+        let (p, _) = adult(&t.app, &format!("930000041{i}"), "Pat").await;
+        let room = pair(&t.app, &a, &p).await;
+        age_room(&t, &room, 300).await;
+        call(&t.app, "POST", "/v1/match/leave", Some(&a), Some(json!({ "room_id": room, "reason": "left" }))).await;
+    }
+    assert_eq!(karma(aid.clone()).await, 82, "two a day at most");
+}
+
+// ---- Reconnect ----
+
+async fn reconnect_setup(t: &T) -> (String, String, String, String, String) {
+    on(t, &["reconnect"]).await;
+    let (a, aid) = adult(&t.app, "9300000501", "Asha").await;
+    let (b, bid) = adult(&t.app, "9300000502", "Bilal").await;
+    give_coins(t, &aid, 50).await;
+    give_coins(t, &bid, 50).await;
+    let room = pair(&t.app, &a, &b).await;
+    age_room(t, &room, 60).await;
+    call(&t.app, "POST", "/v1/match/leave", Some(&a), Some(json!({ "room_id": room, "reason": "skip" }))).await;
+    (a, aid, b, bid, room)
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn reconnecting_needs_both_and_both_pay(db: PgPool) {
+    let t = build(db, |_| {}, None);
+    let (a, aid, b, bid, room) = reconnect_setup(&t).await;
+    let (_, v) = call(&t.app, "GET", "/v1/reconnect", Some(&b), None).await;
+    assert_eq!(v["chats"][0]["room_id"], room.as_str(), "{v}");
+    let (_, v) = call(&t.app, "POST", "/v1/reconnect", Some(&a), Some(json!({ "room_id": room }))).await;
+    assert_eq!(v["status"], "asked");
+    assert_eq!(coins(&t, &aid).await, 50, "nobody pays until both ask");
+    let (_, v) = call(&t.app, "POST", "/v1/reconnect", Some(&b), Some(json!({ "room_id": room }))).await;
+    assert_eq!(v["status"], "matched", "{v}");
+    assert_eq!(coins(&t, &aid).await, 30);
+    assert_eq!(coins(&t, &bid).await, 30);
+    // a picks up the new chat on the next poll.
+    let (_, p) = call(&t.app, "GET", "/v1/match/poll", Some(&a), None).await;
+    assert_eq!(p["status"], "matched");
+    assert_eq!(p["room_id"], v["room_id"]);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn no_reconnect_after_a_block_or_report_or_for_outsiders(db: PgPool) {
+    let t = build(db, |_| {}, None);
+    let (a, _aid, b, bid, room) = reconnect_setup(&t).await;
+    let (c, _) = adult(&t.app, "9300000503", "Chitra").await;
+    let (s, _) = call(&t.app, "POST", "/v1/reconnect", Some(&c), Some(json!({ "room_id": room }))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    call(&t.app, "POST", "/v1/blocks", Some(&b), Some(json!({ "user_id": _aid }))).await;
+    let (s, _) = call(&t.app, "POST", "/v1/reconnect", Some(&a), Some(json!({ "room_id": room }))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (_, v) = call(&t.app, "GET", "/v1/reconnect", Some(&a), None).await;
+    assert!(v["chats"].as_array().unwrap().is_empty());
+    let _ = bid;
+}
+
+// ---- Verified badge ----
+
+fn tiny_jpeg() -> String {
+    let mut b = vec![0xFF, 0xD8, 0xFF, 0xE0];
+    b.resize(4096, 7);
+    base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b)
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn verification_selfies_are_checked_by_hand_then_deleted(db: PgPool) {
+    let t = build(db, |_| {}, None);
+    on(&t, &["verified_badge"]).await;
+    let (a, aid) = adult(&t.app, "9300000601", "Asha").await;
+    // Plus only.
+    assert_eq!(call(&t.app, "POST", "/v1/verify", Some(&a), None).await.0, StatusCode::FORBIDDEN);
+    sqlx::query("UPDATE users SET tier = 'plus', plus_until = now() + interval '30 days'").execute(&t.db).await.unwrap();
+    let (s, v) = call(&t.app, "POST", "/v1/verify", Some(&a), None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let id = v["id"].as_str().unwrap().to_string();
+    assert!(v["gesture"].as_str().unwrap().len() > 5);
+    // Not a JPEG.
+    let png = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, [0x89, b'P', b'N', b'G'].repeat(512));
+    let (s, _) = call(&t.app, "POST", &format!("/v1/verify/{id}/photo"), Some(&a), Some(json!({ "jpeg_base64": png }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = call(&t.app, "POST", &format!("/v1/verify/{id}/photo"), Some(&a), Some(json!({ "jpeg_base64": tiny_jpeg() }))).await;
+    assert_eq!(s, StatusCode::OK);
+    // Stored encrypted, not as the raw photo.
+    let (photo,): (Option<Vec<u8>>,) = sqlx::query_as("SELECT photo FROM verification_requests WHERE id = $1::uuid").bind(&id).fetch_one(&t.db).await.unwrap();
+    assert!(!photo.unwrap().starts_with(&[0xFF, 0xD8]));
+    let (_, v) = call(&t.app, "GET", "/v1/admin/verifications", Some(ADMIN), None).await;
+    assert_eq!(v["requests"][0]["id"], id.as_str());
+    let res = t.app.clone().oneshot(Request::builder().uri(format!("/v1/admin/verifications/{id}/photo")).header("authorization", format!("Bearer {ADMIN}")).header("x-forwarded-for", fresh_ip()).body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(res.into_body().collect().await.unwrap().to_bytes().starts_with(&[0xFF, 0xD8, 0xFF]));
+    let (s, _) = call(&t.app, "POST", &format!("/v1/admin/verifications/{id}"), Some(ADMIN), Some(json!({ "approve": true }))).await;
+    assert_eq!(s, StatusCode::OK);
+    let (v, photo): (bool, Option<Vec<u8>>) = sqlx::query_as("SELECT u.verified, r.photo FROM users u JOIN verification_requests r ON r.user_id = u.id WHERE u.id = $1::uuid")
+        .bind(&aid)
+        .fetch_one(&t.db)
+        .await
+        .unwrap();
+    assert!(v);
+    assert!(photo.is_none(), "the selfie is gone once decided");
+    // Users can't see the queue.
+    assert_eq!(call(&t.app, "GET", "/v1/admin/verifications", Some(&a), None).await.0, StatusCode::UNAUTHORIZED);
+}
+
+// ---- View-once photos ----
+
+#[sqlx::test(migrations = "./migrations")]
+async fn photo_tickets_tell_only_the_other_phone_and_follow_the_locks(db: PgPool) {
+    let t = build(db, |_| {}, None);
+    on(&t, &["view_once_photos"]).await;
+    let (a, aid) = adult(&t.app, "9300000701", "Asha").await;
+    let (b, bid) = adult(&t.app, "9300000702", "Bilal").await;
+    let room = pair(&t.app, &a, &b).await;
+    // Plus, verified and karma 80 are all needed.
+    let (s, v) = call(&t.app, "POST", "/v1/photos", Some(&a), Some(json!({ "room_id": room }))).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{v}");
+    sqlx::query("UPDATE users SET tier = 'plus', plus_until = now() + interval '30 days', verified = TRUE WHERE id = $1::uuid").bind(&aid).execute(&t.db).await.unwrap();
+    let (_, v) = call(&t.app, "POST", "/v1/photos", Some(&a), Some(json!({ "room_id": room }))).await;
+    assert_eq!(v["error"], "too_soon", "{v}");
+    age_room(&t, &room, 120).await;
+    let (s, v) = call(&t.app, "POST", "/v1/photos", Some(&a), Some(json!({ "room_id": room }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let sent = t.rooms.sent.lock().unwrap().clone();
+    let (r, topic, to, notice) = sent.last().unwrap();
+    assert_eq!((r.as_str(), topic.as_str()), (room.as_str(), "srv"));
+    assert_eq!(to, &vec![bid.clone()]);
+    assert_eq!(notice["pid"], v["pid"]);
+    // Someone not in the chat can't get a ticket for it.
+    let (c, cid) = adult(&t.app, "9300000703", "Chitra").await;
+    sqlx::query("UPDATE users SET tier = 'plus', plus_until = now() + interval '30 days', verified = TRUE WHERE id = $1::uuid").bind(&cid).execute(&t.db).await.unwrap();
+    assert_eq!(call(&t.app, "POST", "/v1/photos", Some(&c), Some(json!({ "room_id": room }))).await.0, StatusCode::NOT_FOUND);
+}
+
+// ---- Rooms and tips ----
+
+async fn room_people(t: &T) -> (String, String, String, String, String, String) {
+    let (a, aid) = adult(&t.app, "9300000801", "Asha").await;
+    let (b, bid) = adult(&t.app, "9300000802", "Bilal").await;
+    let (c, cid) = adult(&t.app, "9300000803", "Chitra").await;
+    (a, aid, b, bid, c, cid)
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn group_rooms_have_listed_topics_and_hosts_can_remove_people(db: PgPool) {
+    let t = build(db, |_| {}, None);
+    on(&t, &["group_rooms"]).await;
+    let (a, _aid, b, bid, c, cid) = room_people(&t).await;
+    let (s, _) = call(&t.app, "POST", "/v1/rooms", Some(&a), Some(json!({ "kind": "group", "topic": "Call me on 98xxxxxxx" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "no free-text room names");
+    let (s, v) = call(&t.app, "POST", "/v1/rooms", Some(&a), Some(json!({ "kind": "group", "topic": "Cricket", "language": "Hindi" }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["role"], "host");
+    let room = v["room_id"].as_str().unwrap().to_string();
+    let (s, _) = call(&t.app, "POST", "/v1/rooms", Some(&a), Some(json!({ "kind": "group", "topic": "Music" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "one hosted room at a time");
+    let (_, v) = call(&t.app, "GET", "/v1/rooms?kind=group", Some(&b), None).await;
+    assert_eq!(v["rooms"][0]["room_id"], room.as_str());
+    let (s, j) = call(&t.app, "POST", &format!("/v1/rooms/{room}/join"), Some(&b), None).await;
+    assert_eq!(s, StatusCode::OK);
+    // Group room tokens can't publish audio or video.
+    let claims = token_grant(j["token"].as_str().unwrap());
+    assert_eq!(claims["video"]["canPublish"], false);
+    // c blocked b, so c can't join a room b is in.
+    call(&t.app, "POST", "/v1/blocks", Some(&c), Some(json!({ "user_id": bid }))).await;
+    assert_eq!(call(&t.app, "POST", &format!("/v1/rooms/{room}/join"), Some(&c), None).await.0, StatusCode::FORBIDDEN);
+    // Only the host removes people, and removed people can't come back.
+    assert_eq!(call(&t.app, "POST", &format!("/v1/rooms/{room}/remove"), Some(&b), Some(json!({ "user_id": cid }))).await.0, StatusCode::FORBIDDEN);
+    let (s, _) = call(&t.app, "POST", &format!("/v1/rooms/{room}/remove"), Some(&a), Some(json!({ "user_id": bid }))).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(t.rooms.calls.lock().unwrap().iter().any(|c| c == &format!("remove:{room}:{bid}")));
+    assert_eq!(call(&t.app, "POST", &format!("/v1/rooms/{room}/join"), Some(&b), None).await.0, StatusCode::FORBIDDEN);
+    // A report from a room needs the two to have shared it.
+    let (s, v) = call(&t.app, "POST", "/v1/reports", Some(&a), Some(json!({ "room_id": room, "reported_user_id": bid, "reason": "spam", "also_block": false }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, _) = call(&t.app, "POST", "/v1/reports", Some(&c), Some(json!({ "room_id": room, "reported_user_id": bid, "reason": "spam" }))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    // The host leaving closes the room.
+    let (_, v) = call(&t.app, "POST", &format!("/v1/rooms/{room}/leave"), Some(&a), None).await;
+    assert_eq!(v["closed"], true);
+    let (_, v) = call(&t.app, "GET", "/v1/rooms?kind=group", Some(&c), None).await;
+    assert!(v["rooms"].as_array().unwrap().is_empty());
+}
+
+fn token_grant(token: &str) -> Value {
+    let part = token.split('.').nth(1).unwrap();
+    let bytes = base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, part).unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn voice_rooms_need_the_host_to_hand_out_the_mic(db: PgPool) {
+    let t = build(db, |_| {}, None);
+    on(&t, &["voice_rooms"]).await;
+    let (a, aid, b, bid, _c, _) = room_people(&t).await;
+    // Voice rooms need a verified host.
+    assert_eq!(call(&t.app, "POST", "/v1/rooms", Some(&a), Some(json!({ "kind": "voice", "topic": "Music" }))).await.0, StatusCode::FORBIDDEN);
+    sqlx::query("UPDATE users SET verified = TRUE WHERE id IN ($1::uuid, $2::uuid)").bind(&aid).bind(&bid).execute(&t.db).await.unwrap();
+    let (_, v) = call(&t.app, "POST", "/v1/rooms", Some(&a), Some(json!({ "kind": "voice", "topic": "Music" }))).await;
+    let room = v["room_id"].as_str().unwrap().to_string();
+    assert_eq!(token_grant(v["token"].as_str().unwrap())["video"]["canPublishSources"], json!(["microphone"]));
+    let (_, j) = call(&t.app, "POST", &format!("/v1/rooms/{room}/join"), Some(&b), None).await;
+    assert_eq!(j["role"], "listener");
+    assert_eq!(token_grant(j["token"].as_str().unwrap())["video"]["canPublish"], false);
+    call(&t.app, "POST", &format!("/v1/rooms/{room}/hand"), Some(&b), None).await;
+    let (_, d) = call(&t.app, "GET", &format!("/v1/rooms/{room}"), Some(&a), None).await;
+    assert!(d["members"].as_array().unwrap().iter().any(|m| m["hand"] == true));
+    assert_eq!(call(&t.app, "POST", &format!("/v1/rooms/{room}/speakers"), Some(&b), Some(json!({ "user_id": bid, "speak": true }))).await.0, StatusCode::FORBIDDEN);
+    let (s, _) = call(&t.app, "POST", &format!("/v1/rooms/{room}/speakers"), Some(&a), Some(json!({ "user_id": bid, "speak": true }))).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(t.rooms.calls.lock().unwrap().iter().any(|c| c == &format!("speaker:{room}:{bid}:true")));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn tips_move_coins_to_the_creator_less_the_cut(db: PgPool) {
+    let t = build(db, |_| {}, None);
+    on(&t, &["creator_rooms"]).await;
+    flag(&t, "creator_rooms", json!({ "min_karma": 0, "requires_verified": false })).await;
+    let (a, aid, b, bid, c, _) = room_people(&t).await;
+    give_coins(&t, &bid, 100).await;
+    let (_, v) = call(&t.app, "POST", "/v1/rooms", Some(&a), Some(json!({ "kind": "creator", "topic": "Startups" }))).await;
+    let room = v["room_id"].as_str().unwrap().to_string();
+    call(&t.app, "POST", &format!("/v1/rooms/{room}/join"), Some(&b), None).await;
+    // Not in the room, too small, or to yourself.
+    assert_eq!(call(&t.app, "POST", &format!("/v1/rooms/{room}/tips"), Some(&c), Some(json!({ "coins": 10 }))).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(call(&t.app, "POST", &format!("/v1/rooms/{room}/tips"), Some(&b), Some(json!({ "coins": 1 }))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(call(&t.app, "POST", &format!("/v1/rooms/{room}/tips"), Some(&b), Some(json!({ "coins": -50 }))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(call(&t.app, "POST", &format!("/v1/rooms/{room}/tips"), Some(&a), Some(json!({ "coins": 10 }))).await.0, StatusCode::BAD_REQUEST);
+    let (s, v) = call(&t.app, "POST", &format!("/v1/rooms/{room}/tips"), Some(&b), Some(json!({ "coins": 50 }))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(coins(&t, &bid).await, 50);
+    let (earned, spendable): (i32, i32) = sqlx::query_as("SELECT creator_earnings, coins FROM users WHERE id = $1::uuid").bind(&aid).fetch_one(&t.db).await.unwrap();
+    assert_eq!((earned, spendable), (35, 0), "70% to the creator, and not as spendable coins");
+    // More than they have.
+    let (_, v) = call(&t.app, "POST", &format!("/v1/rooms/{room}/tips"), Some(&b), Some(json!({ "coins": 60 }))).await;
+    assert_eq!(v["error"], "not_enough_coins");
+    // The room hears about it from the server.
+    let sent = t.rooms.sent.lock().unwrap();
+    assert!(sent.iter().any(|(r, topic, _, d)| r == &room && topic == "srv" && d["t"] == "tip" && d["coins"] == 50));
+}

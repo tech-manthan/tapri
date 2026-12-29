@@ -30,6 +30,7 @@ pub struct AppState {
     pub billing: Arc<dyn PurchaseVerifier>,
     pub ssv: Arc<dyn crate::ssv::SsvKeys>,
     pub games: Arc<crate::routes::games::GameReports>,
+    pub room_hub: Arc<crate::routes::rooms::RoomHub>,
 }
 
 impl AppState {
@@ -63,6 +64,7 @@ impl AppState {
                 cache: Default::default(),
             }),
             games: Arc::new(Default::default()),
+            room_hub: Arc::new(Default::default()),
         }
     }
 }

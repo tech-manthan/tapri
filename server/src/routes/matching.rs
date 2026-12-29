@@ -24,6 +24,14 @@ pub struct Peer {
     pub languages: Vec<String>,
     pub verified: bool,
     pub region: Option<String>,
+    /// Their chat skin and profile theme from the store, if they picked one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
+    /// Karma of 90 or more. The app shows it only when karma is switched on.
+    #[serde(default)]
+    pub good_karma: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -57,6 +65,8 @@ pub struct JoinRequest {
     pub mood: Option<String>,
     #[serde(default)]
     pub filters: MatchFilters,
+    /// Match only with people in this timed event.
+    pub event: Option<Uuid>,
 }
 
 fn text_mode() -> String {
@@ -112,7 +122,7 @@ async fn excluded_for(state: &AppState, user: Uuid) -> AppResult<std::collection
     Ok(rows.into_iter().map(|r| r.0).collect())
 }
 
-const ICEBREAKERS: &[(&str, &str)] = &[
+pub const ICEBREAKERS: &[(&str, &str)] = &[
     ("cricket", "Kohli or Rohit, who's the better captain?"),
     ("cricket", "Test cricket or T20, which would you watch all day?"),
     ("music", "What song have you had on repeat this week?"),
@@ -126,7 +136,7 @@ const ICEBREAKERS: &[(&str, &str)] = &[
     ("fitness", "Morning workout or evening workout?"),
     ("anime", "Which anime would you show a beginner first?"),
 ];
-const GENERAL_ICEBREAKERS: &[&str] = &[
+pub const GENERAL_ICEBREAKERS: &[&str] = &[
     "Chai or coffee?",
     "What's the best thing that happened to you this week?",
     "If you could live in any city for a year, which one?",
@@ -153,6 +163,9 @@ fn peer_of(u: &UserRow) -> Peer {
         languages: u.languages.clone(),
         verified: u.verified,
         region: u.region.clone(),
+        skin: u.chat_skin.clone(),
+        theme: u.profile_theme.clone(),
+        good_karma: u.karma >= 90,
     }
 }
 
@@ -161,7 +174,7 @@ fn shared(a: &[String], b: &[String]) -> Vec<String> {
 }
 
 /// Create the LiveKit room, log the match and build both sides' results.
-async fn open_room(state: &AppState, me: &UserRow, other: &UserRow, mode: &str) -> AppResult<(MatchFound, MatchFound)> {
+pub(crate) async fn open_room(state: &AppState, me: &UserRow, other: &UserRow, mode: &str) -> AppResult<(MatchFound, MatchFound)> {
     let room = format!("m_{}", Uuid::new_v4().simple());
     if let Err(e) = state.rooms.create_room(&room, 2).await {
         tracing::warn!(error = %e, "create_room failed");
@@ -290,6 +303,15 @@ pub async fn join(
         verified: u.verified,
         boosted: boosted.0,
         excluded: excluded_for(&state, u.id).await?,
+        event: match req.event {
+            Some(id) if state.flags.usable(&state.db, "timed_events", &subject).await? => {
+                if !crate::routes::extras::event_is_live(&state, id).await? {
+                    return Err(AppError::bad_request("event_over", "That event has ended."));
+                }
+                Some(id)
+            }
+            _ => None,
+        },
     };
 
     match state.matcher.join(ticket) {
@@ -452,14 +474,18 @@ async fn still_open(state: &AppState, room: &str) -> AppResult<bool> {
 /// Close the chat once (only one caller can win), charge whoever pays, and
 /// take the LiveKit room down. Returns whether this call ended it.
 async fn finish(state: &AppState, room: &str, me: Uuid, peer: Uuid, how: Settled, cooldown: bool) -> AppResult<bool> {
-    let done = sqlx::query("UPDATE match_log SET ended_at = now(), ended_by = $2, end_reason = $3 WHERE room_id = $1 AND ended_at IS NULL")
-        .bind(room)
-        .bind(how.ended_by)
-        .bind(&how.reason)
-        .execute(&state.db)
-        .await?;
-    if done.rows_affected() != 1 {
-        return Ok(false);
+    let done: Option<(i64,)> = sqlx::query_as(
+        "UPDATE match_log SET ended_at = now(), ended_by = $2, end_reason = $3 WHERE room_id = $1 AND ended_at IS NULL
+         RETURNING extract(epoch FROM now() - started_at)::bigint",
+    )
+    .bind(room)
+    .bind(how.ended_by)
+    .bind(&how.reason)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some((secs,)) = done else { return Ok(false) };
+    if !matches!(how.reason.as_str(), "report" | "block" | "paused" | "banned") {
+        crate::routes::extras::karma_for_chat(state, me, peer, secs).await?;
     }
     if let Some(who) = how.charged {
         let payer = load_user(state, who).await?;

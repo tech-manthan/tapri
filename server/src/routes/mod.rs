@@ -1,11 +1,13 @@
 pub mod admin;
 pub mod app_config;
 pub mod auth;
+pub mod extras;
 pub mod games;
 pub mod growth;
 pub mod matching;
 pub mod me;
 pub mod pages;
+pub mod rooms;
 pub mod safety;
 
 use axum::routing::{delete, get, patch, post, put};
@@ -39,6 +41,23 @@ pub fn router() -> Router<AppState> {
         .route("/boost", post(growth::buy_boost))
         .route("/games", post(games::start_game))
         .route("/games/{gid}/result", post(games::game_result))
+        .route("/icebreakers", get(extras::list_icebreakers))
+        .route("/store", get(extras::store))
+        .route("/store/buy", post(extras::buy_item))
+        .route("/store/active", put(extras::set_active))
+        .route("/events", get(extras::list_events))
+        .route("/reconnect", get(extras::list_reconnect).post(extras::request_reconnect))
+        .route("/verify", get(extras::verify_status).post(extras::verify_start))
+        .route("/verify/{id}/photo", post(extras::verify_photo))
+        .route("/photos", post(extras::photo_ticket))
+        .route("/rooms", get(rooms::list_rooms).post(rooms::create_room))
+        .route("/rooms/{id}", get(rooms::room_detail))
+        .route("/rooms/{id}/join", post(rooms::join_room))
+        .route("/rooms/{id}/leave", post(rooms::leave_room))
+        .route("/rooms/{id}/remove", post(rooms::remove_member))
+        .route("/rooms/{id}/hand", post(rooms::raise_hand))
+        .route("/rooms/{id}/speakers", post(rooms::set_speaker))
+        .route("/rooms/{id}/tips", post(rooms::tip))
         .route("/friends", get(growth::list_friends).post(growth::request_friend))
         .route("/friends/{id}", delete(growth::remove_friend))
         .route("/friends/{id}/chat", post(growth::chat_with_friend))
@@ -50,7 +69,12 @@ pub fn router() -> Router<AppState> {
         .route("/admin/users/{id}/unban", post(admin::unban_user))
         .route("/admin/grievances", get(admin::list_grievances))
         .route("/admin/grievances/{id}", patch(admin::update_grievance))
-        .route("/admin/stats", get(admin::stats));
+        .route("/admin/stats", get(admin::stats))
+        .route("/admin/events", post(extras::admin_create_event))
+        .route("/admin/events/{id}", delete(extras::admin_delete_event))
+        .route("/admin/verifications", get(extras::admin_list_verifications))
+        .route("/admin/verifications/{id}", post(extras::admin_decide_verification))
+        .route("/admin/verifications/{id}/photo", get(extras::admin_verification_photo));
 
     Router::new()
         .nest("/v1", api)

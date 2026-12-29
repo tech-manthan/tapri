@@ -61,9 +61,12 @@ pub struct UserRow {
     pub rules_version: Option<i32>,
     pub token_version: i32,
     pub created_at: DateTime<Utc>,
+    pub chat_skin: Option<String>,
+    pub profile_theme: Option<String>,
+    pub creator_earnings: i32,
 }
 
-pub const USER_COLS: &str = "id, nickname, avatar, interests, languages, region, birth_year, tier, plus_until, karma, coins, verified, status, rules_version, token_version, created_at";
+pub const USER_COLS: &str = "id, nickname, avatar, interests, languages, region, birth_year, tier, plus_until, karma, coins, verified, status, rules_version, token_version, created_at, chat_skin, profile_theme, creator_earnings";
 
 impl UserRow {
     pub fn is_plus(&self) -> bool {

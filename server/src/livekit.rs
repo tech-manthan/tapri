@@ -100,6 +100,27 @@ impl TokenMinter {
         )
     }
 
+    /// Token for a group, voice or creator room. Everyone can send data
+    /// (chat); only speakers may publish their microphone, and nobody can
+    /// publish a camera or screen.
+    pub fn room_token(&self, room: &str, identity: &str, display_name: &str, speak: bool) -> String {
+        self.sign(
+            identity,
+            Some(display_name.into()),
+            VideoGrant {
+                room: Some(room.into()),
+                room_join: true,
+                can_publish: Some(speak),
+                can_publish_data: Some(true),
+                can_subscribe: Some(true),
+                can_publish_sources: Some(if speak { vec!["microphone".into()] } else { vec![] }),
+                can_update_own_metadata: Some(false),
+                ..Default::default()
+            },
+            5 * 60,
+        )
+    }
+
     pub fn admin_token(&self, room: Option<&str>) -> String {
         self.sign(
             "tapri-server",
@@ -121,6 +142,13 @@ pub trait RoomService: Send + Sync {
     async fn delete_room(&self, name: &str) -> Result<(), String>;
     /// Identities of the people in a room right now.
     async fn participants(&self, name: &str) -> Result<Vec<String>, String>;
+    /// Sends a packet from the server itself. Phones know it's ours because
+    /// it has no sender, which no phone can fake.
+    async fn send_data(&self, room: &str, data: &[u8], topic: &str, to: &[String]) -> Result<(), String>;
+    /// Takes someone out of a room (a host removing them, or a ban).
+    async fn remove_participant(&self, room: &str, identity: &str) -> Result<(), String>;
+    /// Lets someone in a voice room speak, or stops them.
+    async fn set_speaker(&self, room: &str, identity: &str, speak: bool) -> Result<(), String>;
 }
 
 /// Talks to a LiveKit server's Twirp room service.
@@ -168,6 +196,42 @@ impl RoomService for HttpRoomService {
     async fn delete_room(&self, name: &str) -> Result<(), String> {
         self.call("DeleteRoom", name, json!({ "room": name })).await
     }
+    async fn send_data(&self, room: &str, data: &[u8], topic: &str, to: &[String]) -> Result<(), String> {
+        use base64::Engine;
+        self.call(
+            "SendData",
+            room,
+            json!({
+                "room": room,
+                "data": base64::engine::general_purpose::STANDARD.encode(data),
+                "kind": "RELIABLE",
+                "topic": topic,
+                "destination_identities": to,
+            }),
+        )
+        .await
+    }
+    async fn remove_participant(&self, room: &str, identity: &str) -> Result<(), String> {
+        self.call("RemoveParticipant", room, json!({ "room": room, "identity": identity })).await
+    }
+    async fn set_speaker(&self, room: &str, identity: &str, speak: bool) -> Result<(), String> {
+        self.call(
+            "UpdateParticipant",
+            room,
+            json!({
+                "room": room,
+                "identity": identity,
+                "permission": {
+                    "can_subscribe": true,
+                    "can_publish": speak,
+                    "can_publish_data": true,
+                    "can_publish_sources": if speak { vec!["MICROPHONE"] } else { vec![] },
+                    "can_update_metadata": false,
+                }
+            }),
+        )
+        .await
+    }
     async fn participants(&self, name: &str) -> Result<Vec<String>, String> {
         let v = self.call_json("ListParticipants", name, json!({ "room": name })).await?;
         Ok(v["participants"]
@@ -184,6 +248,8 @@ impl RoomService for HttpRoomService {
 pub struct FakeRoomService {
     pub calls: std::sync::Mutex<Vec<String>>,
     pub present: std::sync::Mutex<Option<Vec<String>>>,
+    /// Packets the server sent: (room, topic, to, data).
+    pub sent: std::sync::Mutex<Vec<(String, String, Vec<String>, serde_json::Value)>>,
 }
 
 #[async_trait]
@@ -194,6 +260,19 @@ impl RoomService for FakeRoomService {
     }
     async fn delete_room(&self, name: &str) -> Result<(), String> {
         self.calls.lock().unwrap().push(format!("delete:{name}"));
+        Ok(())
+    }
+    async fn send_data(&self, room: &str, data: &[u8], topic: &str, to: &[String]) -> Result<(), String> {
+        let v = serde_json::from_slice(data).unwrap_or(serde_json::Value::Null);
+        self.sent.lock().unwrap().push((room.into(), topic.into(), to.to_vec(), v));
+        Ok(())
+    }
+    async fn remove_participant(&self, room: &str, identity: &str) -> Result<(), String> {
+        self.calls.lock().unwrap().push(format!("remove:{room}:{identity}"));
+        Ok(())
+    }
+    async fn set_speaker(&self, room: &str, identity: &str, speak: bool) -> Result<(), String> {
+        self.calls.lock().unwrap().push(format!("speaker:{room}:{identity}:{speak}"));
         Ok(())
     }
     async fn participants(&self, _name: &str) -> Result<Vec<String>, String> {

@@ -84,7 +84,9 @@ pub async fn create_report(
         .bind(req.reported_user_id)
         .fetch_one(&state.db)
         .await?;
-    if matched.0 == 0 && friends.0 == 0 {
+    let in_room = req.room_id.as_deref().is_some_and(|r| r.starts_with("r_"));
+    let roommates = crate::routes::rooms::shared_room(&state, u.id, req.reported_user_id, if in_room { req.room_id.as_deref() } else { None }).await?;
+    if matched.0 == 0 && friends.0 == 0 && !roommates {
         return Err(AppError::not_found("We couldn't find that chat."));
     }
     let filed: (i64,) = sqlx::query_as("SELECT count(*) FROM reports WHERE reporter = $1 AND created_at > now() - interval '24 hours'")
@@ -167,6 +169,7 @@ pub async fn create_report(
                 .await?;
             state.matcher.cancel(req.reported_user_id);
             crate::routes::matching::end_open_chats(&state, req.reported_user_id, "paused").await?;
+            leave_all_rooms(&state, req.reported_user_id).await;
         }
     }
     // Reporting ends the chat there and then, so the person reported can't
@@ -232,6 +235,17 @@ async fn block(state: &AppState, me: Uuid, other: Uuid) -> AppResult<()> {
         .await?;
     close_friend_room(state, a, b);
     Ok(())
+}
+
+/// Takes someone out of every group, voice and creator room (a pause or ban).
+pub async fn leave_all_rooms(state: &AppState, user: Uuid) {
+    for (room, was_host) in state.room_hub.remove_everywhere(user) {
+        let _ = state.rooms.remove_participant(&room, &user.to_string()).await;
+        if was_host {
+            let _ = sqlx::query("UPDATE room_log SET ended_at = now() WHERE room_id = $1").bind(&room).execute(&state.db).await;
+            let _ = state.rooms.delete_room(&room).await;
+        }
+    }
 }
 
 /// Take down the private room two friends share, so a block or unfriend ends a

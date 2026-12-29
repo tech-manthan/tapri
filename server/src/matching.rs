@@ -36,6 +36,8 @@ pub struct Ticket {
     pub boosted: bool,
     /// Users who blocked this user or whom this user blocked.
     pub excluded: HashSet<Uuid>,
+    /// A timed event: only people in the same event are matched.
+    pub event: Option<Uuid>,
 }
 
 #[derive(Clone, Debug)]
@@ -99,7 +101,7 @@ fn one_side_ok(me: &Ticket, other: &Ticket) -> bool {
 
 /// Can `a` and `b` be paired? Both sides' filters must pass.
 pub fn compatible(a: &Ticket, b: &Ticket) -> bool {
-    a.user_id != b.user_id && a.mode == b.mode && one_side_ok(a, b) && one_side_ok(b, a)
+    a.user_id != b.user_id && a.mode == b.mode && a.event == b.event && one_side_ok(a, b) && one_side_ok(b, a)
 }
 
 /// Higher is a better match.
