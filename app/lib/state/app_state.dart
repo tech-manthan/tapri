@@ -9,6 +9,8 @@ import '../services/ads.dart';
 import '../services/auth_service.dart';
 import '../services/billing.dart';
 import '../services/chat_transport.dart';
+import '../services/media.dart';
+import '../services/room_transport.dart';
 import '../services/tapri_api.dart';
 
 enum Stage { loading, signedOut, needsProfile, ready }
@@ -21,7 +23,12 @@ class AppState extends ChangeNotifier {
   final SessionStore session;
   final AdsService ads;
   final ChatTransport Function() newTransport;
+  final RoomTransport Function() newRoomTransport;
   final BillingService billing;
+
+  /// On-device checks for photos and translation of messages.
+  final NudityScanner scanner;
+  final Translator? translator;
 
   AppState({
     required this.client,
@@ -29,11 +36,16 @@ class AppState extends ChangeNotifier {
     required this.session,
     required this.ads,
     ChatTransport Function()? newTransport,
+    RoomTransport Function()? newRoomTransport,
     TapriApi? api,
     BillingService? billing,
+    NudityScanner? scanner,
+    this.translator,
   })  : api = api ?? TapriApi(client),
         billing = billing ?? NoBilling(),
-        newTransport = newTransport ?? LiveKitChatTransport.new {
+        scanner = scanner ?? TfliteNudityScanner(),
+        newTransport = newTransport ?? LiveKitChatTransport.new,
+        newRoomTransport = newRoomTransport ?? LiveKitRoomTransport.new {
     client.onUnauthorized = _signedOutByServer;
     this.billing.purchases.listen(_onPurchase);
   }
@@ -102,6 +114,45 @@ class AppState extends ChangeNotifier {
   Future<void> refresh() async {
     final c = await api.config();
     _apply(c);
+    await loadExtras();
+  }
+
+  /// Store items by key, so chat bubbles can show anyone's skin.
+  Map<String, StoreItem> storeItems = const {};
+  Map<int, String> icebreakers = const {};
+  List<TapriEvent> events = const [];
+
+  /// The timed event we're matching in, if any.
+  TapriEvent? event;
+
+  /// Lists that features need, loaded once their flags are on. A failure
+  /// here only means the extra doesn't show.
+  Future<void> loadExtras() async {
+    try {
+      if ((flags.usable('themes_skins') || flags.usable('voice_filters')) && storeItems.isEmpty) {
+        final (_, items, _, _) = await api.store();
+        storeItems = {for (final i in items) i.key: i};
+      }
+    } catch (_) {}
+    try {
+      if (flags.usable('icebreakers') && icebreakers.isEmpty) icebreakers = await api.icebreakers();
+    } catch (_) {}
+    try {
+      events = flags.usable('timed_events') ? await api.events() : const [];
+      if (event != null && !events.any((e) => e.id == event!.id && e.live)) event = null;
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  void setEvent(TapriEvent? e) {
+    event = e;
+    notifyListeners();
+  }
+
+  /// Bought something: load the store again so it shows as owned.
+  Future<void> reloadStore() async {
+    storeItems = const {};
+    await refresh();
   }
 
   void _apply(AppConfigData c) {

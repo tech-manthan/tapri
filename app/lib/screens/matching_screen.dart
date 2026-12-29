@@ -45,7 +45,7 @@ class _MatchingScreenState extends State<MatchingScreen> {
   Future<void> _join() async {
     final app = context.read<AppState>();
     try {
-      _handle(await app.api.join(mode: widget.mode, mood: app.mood, filters: app.matchFilters));
+      _handle(await app.api.join(mode: widget.mode, mood: app.mood, filters: app.matchFilters, event: app.event?.id));
     } on ApiException catch (e) {
       _fail(e);
     }

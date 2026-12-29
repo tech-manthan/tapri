@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../engines/carrom.dart';
 import '../session.dart';
+import '../../widgets/common.dart';
 import 'frame.dart';
 
 /// Draws the carrom board with Flame and plays each shot back with the same
@@ -65,22 +66,31 @@ class CarromBoardGame extends FlameGame {
     final scale = size.x / CarromPhysics.size;
     canvas.drawRect(Rect.fromLTWH(0, 0, size.x, size.y), Paint()..color = const Color(0xFFE9C893));
     canvas.drawRect(
-        Rect.fromLTWH(0, 0, size.x, size.y),
-        Paint()
-          ..color = const Color(0xFF6B3E1E)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 8);
+      Rect.fromLTWH(0, 0, size.x, size.y),
+      Paint()
+        ..color = const Color(0xFF6B3E1E)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 8,
+    );
     for (final (px, py) in CarromPhysics.pockets) {
       canvas.drawCircle(_p(px, py, scale), CarromPhysics.pocketR * scale * 0.8, Paint()..color = const Color(0xFF2B1A0E));
     }
-    canvas.drawCircle(_p(500, 500, scale), 110 * scale, Paint()
-      ..color = const Color(0xFF8B5A2B)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2);
-    for (final y in const [150.0, 850.0]) {
-      canvas.drawLine(_p(200, y, scale), _p(800, y, scale), Paint()
+    canvas.drawCircle(
+      _p(500, 500, scale),
+      110 * scale,
+      Paint()
         ..color = const Color(0xFF8B5A2B)
-        ..strokeWidth = 2);
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+    for (final y in const [150.0, 850.0]) {
+      canvas.drawLine(
+        _p(200, y, scale),
+        _p(800, y, scale),
+        Paint()
+          ..color = const Color(0xFF8B5A2B)
+          ..strokeWidth = 2,
+      );
     }
     for (final d in _shown) {
       if (d.pocketed) continue;
@@ -91,10 +101,14 @@ class CarromBoardGame extends FlameGame {
         _ => const Color(0xFF5B3DF5),
       };
       canvas.drawCircle(_p(d.x, d.y, scale), d.r * scale, Paint()..color = color);
-      canvas.drawCircle(_p(d.x, d.y, scale), d.r * scale, Paint()
-        ..color = const Color(0x66000000)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1);
+      canvas.drawCircle(
+        _p(d.x, d.y, scale),
+        d.r * scale,
+        Paint()
+          ..color = const Color(0x66000000)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1,
+      );
     }
     if (_anim == null) {
       canvas.drawCircle(_p(aimX, CarromFlick.baseline(seatView), scale), CarromPhysics.strikerR * scale, Paint()..color = const Color(0x885B3DF5));
@@ -115,46 +129,70 @@ class _CarromViewState extends State<CarromView> {
 
   @override
   Widget build(BuildContext context) => SessionBuilder(
-        session: widget.session,
-        builder: (context, s) {
-          final e = s.engine as CarromFlick?;
-          final t = Theme.of(context).textTheme;
-          if (e == null) return GameFrame(session: s, title: 'Carrom flick', child: const SizedBox.shrink());
-          final game = _game ??= CarromBoardGame(e, s.mySeat);
-          game.aimX = s.mySeat == 0 ? _x : 1000 - _x;
-          game.sync();
-          return GameFrame(
-            session: s,
-            title: 'Carrom flick',
-            scores: {0: e.scores[0], 1: e.scores[1]},
-            child: Column(children: [
-              Text(s.mySeat == 0 ? 'You play the white coins.' : 'You play the black coins.', style: t.bodySmall),
-              AspectRatio(aspectRatio: 1, child: GameWidget(game: game)),
-              Text(e.lastEvent, style: t.bodyMedium),
-              if (s.myTurn) ...[
-                Row(children: [const Text('Place'), Expanded(child: Slider(min: 200, max: 800, value: _x, onChanged: (v) => setState(() => _x = v)))]),
-                Row(children: [const Text('Aim'), Expanded(child: Slider(min: -75, max: 75, value: _angle, onChanged: (v) => setState(() => _angle = v)))]),
-                Row(children: [const Text('Power'), Expanded(child: Slider(min: 5, max: 100, value: _power, onChanged: (v) => setState(() => _power = v)))]),
-                FilledButton(
-                  key: const Key('carrom_shoot'),
-                  onPressed: () {
-                    final rad = _angle * math.pi / 180;
-                    // Straight ahead is "up" for whoever is shooting.
-                    final forward = s.mySeat == 0 ? -1 : 1;
-                    final side = s.mySeat == 0 ? 1 : -1;
-                    final realX = s.mySeat == 0 ? _x.round() : 1000 - _x.round();
-                    tryMove(context, s, {
-                      'x': realX.clamp(200, 800),
-                      'dx': (math.sin(rad) * 1000 * side).round(),
-                      'dy': (math.cos(rad) * 1000 * forward).round(),
-                      'p': _power.round(),
-                    });
-                  },
-                  child: const Text('Flick'),
-                ),
-              ],
-            ]),
-          );
-        },
+    session: widget.session,
+    builder: (context, s) {
+      final e = s.engine as CarromFlick?;
+      final t = Theme.of(context).textTheme;
+      if (e == null) return GameFrame(session: s, title: 'Carrom flick', child: const SizedBox.shrink());
+      final game = _game ??= CarromBoardGame(e, s.mySeat);
+      game.aimX = s.mySeat == 0 ? _x : 1000 - _x;
+      game.sync();
+      return GameFrame(
+        session: s,
+        title: 'Carrom flick',
+        scores: {0: e.scores[0], 1: e.scores[1]},
+        child: Column(
+          children: [
+            Text(s.mySeat == 0 ? 'You play the white coins.' : 'You play the black coins.', style: t.bodySmall),
+            AspectRatio(aspectRatio: 1, child: GameWidget(game: game)),
+            Text(e.lastEvent, style: t.bodyMedium),
+            if (s.myTurn) ...[
+              Row(
+                children: [
+                  const Text('Place'),
+                  Expanded(
+                    child: Slider(min: 200, max: 800, value: _x, onChanged: (v) => setState(() => _x = v)),
+                  ),
+                ],
+              ),
+              Row(
+                children: [
+                  const Text('Aim'),
+                  Expanded(
+                    child: Slider(min: -75, max: 75, value: _angle, onChanged: (v) => setState(() => _angle = v)),
+                  ),
+                ],
+              ),
+              Row(
+                children: [
+                  const Text('Power'),
+                  Expanded(
+                    child: Slider(min: 5, max: 100, value: _power, onChanged: (v) => setState(() => _power = v)),
+                  ),
+                ],
+              ),
+              FilledButton(
+                style: compactButton,
+                key: const Key('carrom_shoot'),
+                onPressed: () {
+                  final rad = _angle * math.pi / 180;
+                  // Straight ahead is "up" for whoever is shooting.
+                  final forward = s.mySeat == 0 ? -1 : 1;
+                  final side = s.mySeat == 0 ? 1 : -1;
+                  final realX = s.mySeat == 0 ? _x.round() : 1000 - _x.round();
+                  tryMove(context, s, {
+                    'x': realX.clamp(200, 800),
+                    'dx': (math.sin(rad) * 1000 * side).round(),
+                    'dy': (math.cos(rad) * 1000 * forward).round(),
+                    'p': _power.round(),
+                  });
+                },
+                child: const Text('Flick'),
+              ),
+            ],
+          ],
+        ),
       );
+    },
+  );
 }

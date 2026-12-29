@@ -14,6 +14,11 @@ class Me {
   final List<String> missing;
   final bool profileComplete;
   final bool rulesAccepted;
+  final String? chatSkin;
+  final String? profileTheme;
+
+  /// Coins earned from tips in creator rooms. Not spendable.
+  final int creatorEarnings;
 
   const Me({
     required this.id,
@@ -30,6 +35,9 @@ class Me {
     this.missing = const [],
     this.profileComplete = false,
     this.rulesAccepted = false,
+    this.chatSkin,
+    this.profileTheme,
+    this.creatorEarnings = 0,
   });
 
   factory Me.fromJson(Map<String, dynamic> j) => Me(
@@ -47,6 +55,9 @@ class Me {
         missing: _strings(j['missing']),
         profileComplete: j['profile_complete'] == true,
         rulesAccepted: j['rules_accepted'] == true,
+        chatSkin: j['chat_skin'] as String?,
+        profileTheme: j['profile_theme'] as String?,
+        creatorEarnings: (j['creator_earnings'] as num?)?.toInt() ?? 0,
       );
 
   Me withCoins(int c) => Me(
@@ -64,6 +75,9 @@ class Me {
         missing: missing,
         profileComplete: profileComplete,
         rulesAccepted: rulesAccepted,
+        chatSkin: chatSkin,
+        profileTheme: profileTheme,
+        creatorEarnings: creatorEarnings,
       );
 
   /// Date of birth is set once at sign-up; once set the server stops listing it.
@@ -81,6 +95,13 @@ class Peer {
   final bool verified;
   final String? region;
 
+  /// Store items they picked: how their bubbles and profile card look.
+  final String? skin;
+  final String? theme;
+
+  /// Karma of 90 or more.
+  final bool goodKarma;
+
   const Peer({
     required this.id,
     required this.nickname,
@@ -89,6 +110,9 @@ class Peer {
     this.languages = const [],
     this.verified = false,
     this.region,
+    this.skin,
+    this.theme,
+    this.goodKarma = false,
   });
 
   factory Peer.fromJson(Map<String, dynamic> j) => Peer(
@@ -99,6 +123,9 @@ class Peer {
         languages: _strings(j['languages']),
         verified: j['verified'] == true,
         region: j['region'] as String?,
+        skin: j['skin'] as String?,
+        theme: j['theme'] as String?,
+        goodKarma: j['good_karma'] == true,
       );
 }
 
@@ -218,7 +245,7 @@ class ChatMessage {
   bool get isGift => kind == 'gift';
 
   /// A line the app wrote, not something a person typed.
-  bool get isNote => kind == 'gift' || kind == 'game' || kind == 'ice';
+  bool get isNote => kind == 'gift' || kind == 'game' || kind == 'ice' || kind == 'photo';
   bool get isHidden => hiddenNote != null;
 
   /// What the chat screen shows.
@@ -276,5 +303,129 @@ class Gift {
         name: j['name'] as String,
         emoji: j['emoji'] as String,
         cost: (j['cost'] as num).toInt(),
+      );
+}
+
+/// Something in the store: a chat skin, a profile theme or a voice filter.
+class StoreItem {
+  final String key;
+  final String kind;
+  final String name;
+  final int cost;
+  final Map<String, dynamic> data;
+  final bool owned;
+  const StoreItem({required this.key, required this.kind, required this.name, required this.cost, this.data = const {}, this.owned = false});
+
+  factory StoreItem.fromJson(Map<String, dynamic> j) => StoreItem(
+        key: j['key'] as String,
+        kind: j['kind'] as String,
+        name: j['name'] as String,
+        cost: (j['cost'] as num).toInt(),
+        data: (j['data'] as Map?)?.cast<String, dynamic>() ?? const {},
+        owned: j['owned'] == true,
+      );
+}
+
+/// A timed theme event, like "Cricket night".
+class TapriEvent {
+  final String id;
+  final String title;
+  final String blurb;
+  final String emoji;
+  final DateTime startsAt;
+  final DateTime endsAt;
+  final bool live;
+  const TapriEvent({required this.id, required this.title, this.blurb = '', this.emoji = '🎉', required this.startsAt, required this.endsAt, this.live = false});
+
+  factory TapriEvent.fromJson(Map<String, dynamic> j) => TapriEvent(
+        id: j['id'].toString(),
+        title: j['title'] as String,
+        blurb: (j['blurb'] as String?) ?? '',
+        emoji: (j['emoji'] as String?) ?? '🎉',
+        startsAt: DateTime.parse(j['starts_at'] as String).toLocal(),
+        endsAt: DateTime.parse(j['ends_at'] as String).toLocal(),
+        live: j['live'] == true,
+      );
+}
+
+/// A chat that ended a few minutes ago and could be reopened.
+class ReconnectChat {
+  final String roomId;
+  final String nickname;
+  final String? avatar;
+  final bool iAsked;
+  final bool theyAsked;
+  const ReconnectChat({required this.roomId, required this.nickname, this.avatar, this.iAsked = false, this.theyAsked = false});
+
+  factory ReconnectChat.fromJson(Map<String, dynamic> j) => ReconnectChat(
+        roomId: j['room_id'] as String,
+        nickname: (j['nickname'] as String?) ?? 'Someone',
+        avatar: j['avatar'] as String?,
+        iAsked: j['i_asked'] == true,
+        theyAsked: j['they_asked'] == true,
+      );
+}
+
+/// A room in the Rooms list.
+class RoomSummary {
+  final String id;
+  final String topic;
+  final String language;
+  final int people;
+  final int max;
+  final String? host;
+  const RoomSummary({required this.id, required this.topic, this.language = 'English', this.people = 0, this.max = 10, this.host});
+
+  bool get full => people >= max;
+
+  factory RoomSummary.fromJson(Map<String, dynamic> j) => RoomSummary(
+        id: j['room_id'] as String,
+        topic: j['topic'] as String,
+        language: (j['language'] as String?) ?? 'English',
+        people: (j['people'] as num?)?.toInt() ?? 0,
+        max: (j['max'] as num?)?.toInt() ?? 10,
+        host: j['host'] as String?,
+      );
+}
+
+/// Joining a room: where it is and our token.
+class RoomJoin {
+  final String id;
+  final String kind;
+  final String topic;
+  final String host;
+  final String role;
+  final String livekitUrl;
+  final String token;
+  const RoomJoin({required this.id, required this.kind, required this.topic, required this.host, required this.role, required this.livekitUrl, required this.token});
+
+  bool get isHost => role == 'host';
+  bool get canSpeak => role == 'host' || role == 'speaker';
+
+  factory RoomJoin.fromJson(Map<String, dynamic> j) => RoomJoin(
+        id: j['room_id'] as String,
+        kind: j['kind'] as String,
+        topic: j['topic'] as String,
+        host: j['host'].toString(),
+        role: j['role'] as String,
+        livekitUrl: j['livekit_url'] as String,
+        token: j['token'] as String,
+      );
+}
+
+class RoomMember {
+  final String id;
+  final String nickname;
+  final String? avatar;
+  final bool speaker;
+  final bool hand;
+  const RoomMember({required this.id, required this.nickname, this.avatar, this.speaker = false, this.hand = false});
+
+  factory RoomMember.fromJson(Map<String, dynamic> j) => RoomMember(
+        id: j['id'].toString(),
+        nickname: (j['nickname'] as String?) ?? 'Someone',
+        avatar: j['avatar'] as String?,
+        speaker: j['speaker'] == true,
+        hand: j['hand'] == true,
       );
 }

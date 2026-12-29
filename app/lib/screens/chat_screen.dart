@@ -9,6 +9,7 @@ import '../theme.dart';
 import '../widgets/common.dart';
 import '../games/catalog.dart';
 import '../games/session.dart';
+import 'chat_extras.dart';
 import 'matching_screen.dart';
 import 'games_sheet.dart';
 import 'gift_sheet.dart';
@@ -33,6 +34,9 @@ class _ChatScreenState extends State<ChatScreen> {
     super.initState();
     final app = context.read<AppState>();
     chat = ChatController(match: widget.match, transport: app.newTransport(), filter: app.filter, myId: app.me?.id, flags: app.flags)
+      ..icebreakerTexts = app.flags.usable('icebreakers') ? app.icebreakers : const {}
+      ..scanner = app.scanner
+      ..translator = app.flags.usable('live_translation') ? app.translator : null
       ..addListener(_onChange)
       ..start();
     final hub = chat.games;
@@ -170,6 +174,23 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  void _menu(String v) {
+    switch (v) {
+      case 'ice':
+        showIcebreakers(context, chat);
+      case 'photo':
+        sendViewOncePhoto(context, chat);
+      case 'watch':
+        proposeWatch(context, chat);
+      case 'translate':
+        chat.setTranslate(!chat.translateOn);
+      case 'report':
+        _report();
+      case 'block':
+        _block();
+    }
+  }
+
   Future<void> _addFriend() async {
     final app = context.read<AppState>();
     try {
@@ -208,6 +229,10 @@ class _ChatScreenState extends State<ChatScreen> {
                     const SizedBox(width: 4),
                     Icon(Icons.verified, size: 16, color: c.primary),
                   ],
+                  if (peer.goodKarma && app.flags['karma_score'].on) ...[
+                    const SizedBox(width: 4),
+                    const Tooltip(message: 'Good karma', child: Text('👍', style: TextStyle(fontSize: 13))),
+                  ],
                 ]),
                 Text(
                   chat.peerTyping ? 'typing…' : (ended ? 'left the chat' : (chat.phase == ChatPhase.live ? 'online' : 'connecting…')),
@@ -239,16 +264,23 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             PopupMenuButton<String>(
               key: const Key('chat_menu'),
-              onSelected: (v) => v == 'report' ? _report() : _block(),
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 'report', child: Text('Report')),
-                PopupMenuItem(value: 'block', child: Text('Block')),
+              onSelected: _menu,
+              itemBuilder: (_) => [
+                if (!ended && chat.icebreakerTexts.isNotEmpty) const PopupMenuItem(value: 'ice', child: Text('Ask an icebreaker')),
+                if (!ended && app.flags.usable('view_once_photos')) const PopupMenuItem(value: 'photo', child: Text('Send a view-once photo')),
+                if (!ended && app.flags.usable('watch_together')) const PopupMenuItem(value: 'watch', child: Text('Watch together')),
+                if (chat.translator != null)
+                  PopupMenuItem(value: 'translate', child: Text(chat.translateOn ? 'Stop translating' : 'Translate their messages')),
+                const PopupMenuItem(value: 'report', child: Text('Report')),
+                const PopupMenuItem(value: 'block', child: Text('Block')),
               ],
             ),
           ],
         ),
         body: Column(children: [
           if (chat.hasMedia) _MediaPanel(chat: chat, peer: peer, ended: ended),
+          if (!ended && (chat.watch.offered != null || chat.watch.videoId != null || chat.watch.waitingForThem))
+            Padding(padding: const EdgeInsets.fromLTRB(12, 8, 12, 0), child: WatchPanel(chat: chat)),
           Expanded(
             child: ListView(
               controller: _scroll,
@@ -264,9 +296,19 @@ class _ChatScreenState extends State<ChatScreen> {
                 ],
                 const SizedBox(height: 12),
                 for (final m in chat.messages)
-                  m.isGift
-                      ? _GiftLine(m)
-                      : (m.kind == 'game' ? _NoteLine(m) : _Bubble(m)),
+                  switch (m.kind) {
+                    'gift' => _GiftLine(m),
+                    'game' => _NoteLine(m),
+                    'ice' => _IceLine(m),
+                    'photo' => PhotoLine(chat: chat, m: m),
+                    _ => _Bubble(
+                        m,
+                        skin: app.flags.usable('themes_skins')
+                            ? skinColors(app.storeItems[m.mine ? app.me?.chatSkin : peer.skin], mine: m.mine)
+                            : null,
+                        translation: chat.translations[m.id],
+                      ),
+                  },
                 if (chat.games?.current case final g? when g.phase == SessionPhase.invited)
                   _InviteCard(session: g, onOpen: _openGames),
                 if (chat.games?.current case final g? when g.active && g.phase != SessionPhase.invited)
@@ -365,7 +407,7 @@ class _InviteCard extends StatelessWidget {
         const SizedBox(width: 12),
         Expanded(child: Text('Play ${spec?.name ?? 'a game'}?')),
         TextButton(key: const Key('game_decline'), onPressed: session.decline, child: const Text('No thanks')),
-        FilledButton(
+        FilledButton(style: compactButton, 
           key: const Key('game_accept'),
           onPressed: () {
             session.accept();
@@ -439,6 +481,7 @@ class _MediaPanel extends StatelessWidget {
             right: 0,
             bottom: 10,
             child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              if (chat.isVoice && context.watch<AppState>().flags.usable('voice_filters')) const VoiceFilterPicker(),
               IconButton.filledTonal(
                 key: const Key('mic'),
                 tooltip: chat.micOn ? 'Mute' : 'Unmute',
@@ -461,15 +504,31 @@ class _MediaPanel extends StatelessWidget {
   }
 }
 
+class _IceLine extends StatelessWidget {
+  final ChatMessage m;
+  const _IceLine(this.m);
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Panel(child: Text('💡 ${m.mine ? 'You asked' : 'They asked'}: ${m.text}')),
+      );
+}
+
 class _Bubble extends StatelessWidget {
   final ChatMessage m;
-  const _Bubble(this.m);
+
+  /// Colours from the sender's chat skin, when skins are on.
+  final (Color, Color)? skin;
+  final String? translation;
+  const _Bubble(this.m, {this.skin, this.translation});
 
   @override
   Widget build(BuildContext context) {
     final c = TapriColors.of(context);
     const r = Radius.circular(18);
     const s = Radius.circular(6);
+    final bg = skin?.$1 ?? (m.mine ? c.primary : c.surface);
+    final ink = skin?.$2 ?? (m.mine ? Colors.white : c.ink);
     return Align(
       alignment: m.mine ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
@@ -477,16 +536,21 @@ class _Bubble extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.75),
         decoration: BoxDecoration(
-          color: m.mine ? c.primary : c.surface,
+          color: bg,
           borderRadius: m.mine
               ? const BorderRadius.only(topLeft: r, topRight: r, bottomLeft: r, bottomRight: s)
               : const BorderRadius.only(topLeft: r, topRight: r, bottomLeft: s, bottomRight: r),
         ),
-        child: Text(m.shown,
-            style: TextStyle(
-                color: m.mine ? Colors.white : (m.isHidden ? c.text2 : c.ink),
-                fontSize: 15,
-                fontStyle: m.isHidden ? FontStyle.italic : FontStyle.normal)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Text(m.shown,
+              style: TextStyle(
+                  color: m.isHidden ? c.text2 : ink, fontSize: 15, fontStyle: m.isHidden ? FontStyle.italic : FontStyle.normal)),
+          if (translation != null) ...[
+            const SizedBox(height: 4),
+            Text(translation!, key: Key('translated_${m.id}'), style: TextStyle(color: ink.withValues(alpha: 0.8), fontSize: 13, fontStyle: FontStyle.italic)),
+            Text('Translated on your phone', style: TextStyle(color: ink.withValues(alpha: 0.6), fontSize: 10)),
+          ],
+        ]),
       ),
     );
   }

@@ -16,6 +16,7 @@ class FakeServer {
   Map<String, dynamic>? lastReport;
   Map<String, dynamic>? lastPurchase;
   final calls = <String>[];
+  final owned = <String>{};
   final leaveReasons = <String>[];
   final flags = <String, Map<String, dynamic>>{
     'banner_ads': {'on': true, 'locked': false, 'tier': 'free', 'config': {}},
@@ -124,6 +125,41 @@ class FakeServer {
         return _json({'sent': body['gift_key'], 'coins': coins});
       case 'POST /me/logout':
         return _json({'ok': true});
+      case 'GET /store':
+        return _json({
+          'coins': coins,
+          'items': [
+            {'key': 'skin_mint', 'kind': 'skin', 'name': 'Mint', 'cost': 40, 'data': {'mine': '#11AA77', 'theirs': '#EEFFEE'}, 'owned': owned.contains('skin_mint')},
+            {'key': 'theme_dusk', 'kind': 'theme', 'name': 'Dusk', 'cost': 60, 'data': {'card': '#33224A'}, 'owned': false},
+            {'key': 'voice_robot', 'kind': 'voice_filter', 'name': 'Robot', 'cost': 80, 'data': {'effect': 'robot'}, 'owned': false},
+          ],
+          'chat_skin': null,
+          'profile_theme': null,
+        });
+      case 'POST /store/buy':
+        if (coins < 40) return _json({'error': 'not_enough_coins', 'message': "You don't have enough coins."}, 400);
+        coins -= 40;
+        owned.add(body['key'] as String);
+        return _json({'coins': coins});
+      case 'GET /icebreakers':
+        return _json({'icebreakers': [{'id': 1, 'text': 'Chai or coffee?'}]});
+      case 'GET /events':
+        return _json({'events': [
+          {'id': 'e1', 'title': 'Cricket night', 'emoji': '🏏', 'starts_at': '2026-01-01T00:00:00Z', 'ends_at': '2030-01-01T00:00:00Z', 'live': true},
+        ]});
+      case 'GET /rooms/room1':
+        return _json({'room_id': 'room1', 'members': [
+          {'id': 'me-1', 'nickname': nickname, 'speaker': false},
+          {'id': 'u2', 'nickname': 'Ravi', 'speaker': true},
+        ]});
+      case 'POST /rooms/room1/leave':
+        return _json({'left': true});
+      case 'GET /rooms':
+        return _json({
+          'rooms': [{'room_id': 'room1', 'topic': 'Cricket', 'language': 'Hindi', 'people': 3, 'max': 10, 'host': 'Ravi'}],
+          'topics': ['Cricket', 'Movies'],
+          'languages': ['Hindi', 'English'],
+        });
     }
     return _json({'error': 'not_found', 'message': 'Not found'}, 404);
   });

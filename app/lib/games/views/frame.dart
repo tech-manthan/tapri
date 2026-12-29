@@ -2,10 +2,22 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../theme.dart';
 import '../core.dart';
+import '../../widgets/common.dart';
 import '../session.dart';
 
 /// Seat colours, used for pieces and score chips.
-const seatColors = [Color(0xFF5B3DF5), Color(0xFFFF8A2A), Color(0xFF0E8A5A), Color(0xFFD2353B), Color(0xFF2A9DFF), Color(0xFF9B59B6), Color(0xFF16A085), Color(0xFFE67E22), Color(0xFF34495E), Color(0xFFC0392B)];
+const seatColors = [
+  Color(0xFF5B3DF5),
+  Color(0xFFFF8A2A),
+  Color(0xFF0E8A5A),
+  Color(0xFFD2353B),
+  Color(0xFF2A9DFF),
+  Color(0xFF9B59B6),
+  Color(0xFF16A085),
+  Color(0xFFE67E22),
+  Color(0xFF34495E),
+  Color(0xFFC0392B),
+];
 
 Color seatColor(int seat) => seatColors[seat % seatColors.length];
 
@@ -60,30 +72,44 @@ class GameFrame extends StatelessWidget {
     final c = TapriColors.of(context);
     final t = Theme.of(context).textTheme;
     final s = session;
-    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Row(children: [
-        Expanded(child: Text(title, style: t.titleLarge)),
-        if (s.active)
-          TextButton(key: const Key('game_quit'), onPressed: s.quit, child: const Text('Leave game'))
-        else
-          TextButton(onPressed: () => Navigator.of(context).maybePop(), child: const Text('Close')),
-      ]),
-      Text(statusLine(s), key: const Key('game_status'), style: t.bodyMedium?.copyWith(color: s.myTurn || s.needMySealed ? c.primary : c.text2)),
-      if (s.othersAway) Text('They seem to be away. You can leave the game.', style: t.bodySmall?.copyWith(color: c.danger)),
-      if (scores != null && scores!.isNotEmpty) ...[
-        const SizedBox(height: 8),
-        Wrap(spacing: 8, runSpacing: 4, children: [
-          for (final e in scores!.entries)
-            Chip(
-              avatar: CircleAvatar(backgroundColor: seatColor(e.key), radius: 6),
-              label: Text('${s.nameOf(e.key)}: ${e.value}'),
-              visualDensity: VisualDensity.compact,
-            ),
-        ]),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(child: Text(title, style: t.titleLarge)),
+            if (s.active)
+              TextButton(key: const Key('game_quit'), onPressed: s.quit, child: const Text('Leave game'))
+            else
+              TextButton(onPressed: () => Navigator.of(context).maybePop(), child: const Text('Close')),
+          ],
+        ),
+        Text(
+          statusLine(s),
+          key: const Key('game_status'),
+          style: t.bodyMedium?.copyWith(color: s.myTurn || s.needMySealed ? c.primary : c.text2),
+        ),
+        if (s.othersAway) Text('They seem to be away. You can leave the game.', style: t.bodySmall?.copyWith(color: c.danger)),
+        if (scores != null && scores!.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (final e in scores!.entries)
+                Chip(
+                  avatar: CircleAvatar(backgroundColor: seatColor(e.key), radius: 6),
+                  label: Text('${s.nameOf(e.key)}: ${e.value}'),
+                  visualDensity: VisualDensity.compact,
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 12),
+        child,
       ],
-      const SizedBox(height: 12),
-      child,
-    ]);
+    );
   }
 }
 
@@ -104,25 +130,29 @@ class GridBoard extends StatelessWidget {
       child: Container(
         color: background ?? c.border,
         padding: EdgeInsets.all(gap),
-        child: Column(children: [
-          for (var r = 0; r < rows; r++)
-            Expanded(
-              child: Row(children: [
-                for (var col = 0; col < cols; col++)
-                  Expanded(
-                    child: Padding(
-                      padding: EdgeInsets.all(gap / 2),
-                      child: GestureDetector(
-                        key: Key('cell_${r * cols + col}'),
-                        behavior: HitTestBehavior.opaque,
-                        onTap: onTap == null ? null : () => onTap!(r * cols + col),
-                        child: cell(r * cols + col),
+        child: Column(
+          children: [
+            for (var r = 0; r < rows; r++)
+              Expanded(
+                child: Row(
+                  children: [
+                    for (var col = 0; col < cols; col++)
+                      Expanded(
+                        child: Padding(
+                          padding: EdgeInsets.all(gap / 2),
+                          child: GestureDetector(
+                            key: Key('cell_${r * cols + col}'),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: onTap == null ? null : () => onTap!(r * cols + col),
+                            child: cell(r * cols + col),
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-              ]),
-            ),
-        ]),
+                  ],
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -142,7 +172,15 @@ class Stone extends StatelessWidget {
       decoration: BoxDecoration(color: c.ground, borderRadius: BorderRadius.circular(4)),
       padding: const EdgeInsets.all(3),
       child: seat == null
-          ? (highlight ? Center(child: Container(width: 8, height: 8, decoration: BoxDecoration(color: c.primary.withValues(alpha: 0.4), shape: BoxShape.circle))) : null)
+          ? (highlight
+                ? Center(
+                    child: Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(color: c.primary.withValues(alpha: 0.4), shape: BoxShape.circle),
+                    ),
+                  )
+                : null)
           : Container(
               decoration: BoxDecoration(
                 color: seatColor(seat!),
@@ -150,7 +188,12 @@ class Stone extends StatelessWidget {
                 border: highlight ? Border.all(color: c.ink, width: 2) : null,
               ),
               alignment: Alignment.center,
-              child: label == null ? null : Text(label!, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
+              child: label == null
+                  ? null
+                  : Text(
+                      label!,
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
+                    ),
             ),
     );
   }
@@ -181,18 +224,19 @@ class ChoiceRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        alignment: WrapAlignment.center,
-        children: [
-          for (final (label, mv) in choices)
-            FilledButton.tonal(
-              key: Key('choice_$label'),
-              onPressed: session.needMySealed || session.myTurn ? () => tryMove(context, session, mv) : null,
-              child: Text(label, style: const TextStyle(fontSize: 18)),
-            ),
-        ],
-      );
+    spacing: 8,
+    runSpacing: 8,
+    alignment: WrapAlignment.center,
+    children: [
+      for (final (label, mv) in choices)
+        FilledButton.tonal(
+          style: compactButton,
+          key: Key('choice_$label'),
+          onPressed: session.needMySealed || session.myTurn ? () => tryMove(context, session, mv) : null,
+          child: Text(label, style: const TextStyle(fontSize: 18)),
+        ),
+    ],
+  );
 }
 
 /// A text box and a button, for games where you type.
@@ -224,18 +268,20 @@ class _GameTextInputState extends State<GameTextInput> {
   }
 
   @override
-  Widget build(BuildContext context) => Row(children: [
-        Expanded(
-          child: TextField(
-            key: const Key('game_text'),
-            controller: _c,
-            enabled: widget.enabled,
-            maxLength: widget.maxLength,
-            decoration: InputDecoration(hintText: widget.hint, counterText: ''),
-            onSubmitted: (_) => _go(),
-          ),
+  Widget build(BuildContext context) => Row(
+    children: [
+      Expanded(
+        child: TextField(
+          key: const Key('game_text'),
+          controller: _c,
+          enabled: widget.enabled,
+          maxLength: widget.maxLength,
+          decoration: InputDecoration(hintText: widget.hint, counterText: ''),
+          onSubmitted: (_) => _go(),
         ),
-        const SizedBox(width: 8),
-        IconButton.filled(key: const Key('game_send'), onPressed: widget.enabled ? _go : null, icon: const Icon(Icons.send)),
-      ]);
+      ),
+      const SizedBox(width: 8),
+      IconButton.filled(key: const Key('game_send'), onPressed: widget.enabled ? _go : null, icon: const Icon(Icons.send)),
+    ],
+  );
 }

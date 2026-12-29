@@ -47,6 +47,36 @@ class PeerGamePacket extends TransportEvent {
   const PeerGamePacket(this.from, this.packet);
 }
 
+/// A notice from the Tapri server itself (it has no sender, which no phone
+/// can fake): a view-once photo is allowed, someone tipped, and so on.
+class ServerNotice extends TransportEvent {
+  final Map<String, dynamic> data;
+  const ServerNotice(this.data);
+}
+
+/// The other person sent an icebreaker by its number.
+class PeerIcebreaker extends TransportEvent {
+  final int id;
+  const PeerIcebreaker(this.id);
+}
+
+/// A part of a view-once photo.
+class PeerPhotoChunk extends TransportEvent {
+  final String pid;
+  final int index;
+  final int count;
+  final List<int> bytes;
+  const PeerPhotoChunk(this.pid, this.index, this.count, this.bytes);
+}
+
+/// Watch together: load, play, pause or seek a video.
+class PeerWatch extends TransportEvent {
+  final String action;
+  final String? videoId;
+  final int positionMs;
+  const PeerWatch(this.action, this.videoId, this.positionMs);
+}
+
 /// The other person's camera or microphone turned on or off.
 class PeerMediaChanged extends TransportEvent {
   const PeerMediaChanged();
@@ -68,6 +98,9 @@ abstract class ChatTransport {
 
   /// Sends a game packet to everyone in the room, or only to [to].
   Future<void> sendGame(Map<String, dynamic> packet, {List<String>? to});
+
+  /// Sends raw chat-topic bytes (icebreakers, photo chunks, watch together).
+  Future<void> sendRaw(List<int> data);
 
   /// Voice and video. A text chat's token can't publish media, so these only
   /// do something in a voice or video match.
@@ -94,6 +127,20 @@ class ChatWire {
   static List<int> typing() => utf8.encode(jsonEncode({'t': 'typing'}));
   static List<int> bye(String reason) => utf8.encode(jsonEncode({'t': 'bye', 'reason': reason}));
   static List<int> gift(String key) => utf8.encode(jsonEncode({'t': 'gift', 'key': key}));
+  static List<int> icebreaker(int id) => utf8.encode(jsonEncode({'t': 'ice', 'id': id}));
+  static List<int> photoChunk(String pid, int i, int n, List<int> bytes) =>
+      utf8.encode(jsonEncode({'t': 'ph', 'pid': pid, 'i': i, 'n': n, 'd': base64Encode(bytes)}));
+  static List<int> watch(String action, String? videoId, int positionMs) =>
+      utf8.encode(jsonEncode({'t': 'watch', 'a': action, 'v': ?videoId, 'p': positionMs}));
+
+  /// Raw bytes per photo chunk, so a chunk stays under the packet limit.
+  static const photoChunkBytes = 5000;
+  static const maxPhotoChunks = 40;
+  static final _pid = RegExp(r'^[0-9a-f-]{36}$');
+
+  /// A YouTube video id: 11 letters, digits, dashes or underscores.
+  static final videoId = RegExp(r'^[A-Za-z0-9_-]{11}$');
+  static const watchActions = {'load', 'play', 'pause', 'seek', 'stop', 'accept'};
 
   static final _giftKey = RegExp(r'^[a-z0-9_]{1,32}$');
 
@@ -136,6 +183,18 @@ class ChatWire {
           final key = j['key'];
           if (key is! String || !_giftKey.hasMatch(key)) return null;
           return PeerGift(key);
+        case 'ice':
+          final id = j['id'];
+          return id is int && id >= 0 && id < 1000 ? PeerIcebreaker(id) : null;
+        case 'ph':
+          final pid = j['pid'], i = j['i'], n = j['n'], d = j['d'];
+          if (pid is! String || !_pid.hasMatch(pid) || i is! int || n is! int || d is! String) return null;
+          if (n < 1 || n > maxPhotoChunks || i < 0 || i >= n || d.length > photoChunkBytes * 4 ~/ 3 + 4) return null;
+          return PeerPhotoChunk(pid, i, n, base64Decode(d));
+        case 'watch':
+          final a = j['a'], v = j['v'], pos = j['p'];
+          if (a is! String || !watchActions.contains(a) || (v != null && (v is! String || !videoId.hasMatch(v)))) return null;
+          return PeerWatch(a, v as String?, pos is int && pos >= 0 && pos < 24 * 3600 * 1000 ? pos : 0);
       }
     } catch (_) {}
     return null;
@@ -160,6 +219,13 @@ class LiveKitChatTransport implements ChatTransport {
     _listener = listener;
     listener
       ..on<lk.DataReceivedEvent>((e) {
+        if (e.topic == 'srv') {
+          // Only the server's own packets, which have no participant.
+          if (e.participant != null) return;
+          final p = ChatWire.decodeGame(e.data);
+          if (p != null && !_events.isClosed) _events.add(ServerNotice(p));
+          return;
+        }
         if (e.topic == ChatWire.gameTopic) {
           // Packets from the server itself have no participant: games only
           // take packets from people.
@@ -228,6 +294,9 @@ class LiveKitChatTransport implements ChatTransport {
 
   @override
   Future<void> sendGift(String key) => _publish(ChatWire.gift(key));
+
+  @override
+  Future<void> sendRaw(List<int> data) => _publish(data);
 
   @override
   Future<void> sendGame(Map<String, dynamic> packet, {List<String>? to}) async {
@@ -328,6 +397,19 @@ class LoopbackTransport implements ChatTransport {
     // arrives before the hang-up call returns.
     if (!_events.isClosed) _events.add(const PeerLeft('disconnected'));
     await Future<void>.delayed(Duration.zero);
+  }
+
+  final raw = <List<int>>[];
+
+  @override
+  Future<void> sendRaw(List<int> data) async {
+    raw.add(data);
+    other?._deliver(data);
+  }
+
+  /// Tests: something the Tapri server sent to this phone.
+  void serverSays(Map<String, dynamic> data) {
+    if (!_events.isClosed) _events.add(ServerNotice(data));
   }
 
   @override

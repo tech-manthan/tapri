@@ -104,3 +104,10 @@ void showSnack(BuildContext context, String text) {
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(text), behavior: SnackBarBehavior.floating));
 }
+
+/// The app's filled and outlined buttons are full width by default. Use this
+/// for one that sits in a row or a card next to other things.
+const compactButton = ButtonStyle(
+  minimumSize: WidgetStatePropertyAll(Size(64, 44)),
+  padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 16)),
+);

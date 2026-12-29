@@ -8,137 +8,171 @@ import '../content.dart';
 import '../core.dart';
 import '../engines/words.dart';
 import '../session.dart';
+import '../../widgets/common.dart';
 import 'frame.dart';
 
 Widget numberGuessView(GameSession session) => SessionBuilder(
-      session: session,
-      builder: (context, s) {
-        final e = s.engine as NumberGuess?;
-        final t = Theme.of(context).textTheme;
-        if (e == null) return GameFrame(session: s, title: 'Guess the number', child: const SizedBox.shrink());
-        return GameFrame(
-          session: s,
-          title: 'Guess the number',
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text('It\'s between ${e.lo} and ${e.hi}.', style: t.titleMedium, textAlign: TextAlign.center),
-            for (final (seat, g, hint) in e.guesses.reversed.take(5)) Text('${s.nameOf(seat)}: $g → $hint', style: t.bodyMedium),
-            if (!e.over)
-              GameTextInput(
-                hint: 'Your guess',
-                maxLength: 3,
-                enabled: s.myTurn,
-                onSend: (v) async {
-                  final n = int.tryParse(v);
-                  if (n != null) await tryMove(context, s, {'g': n});
-                },
-              ),
-          ]),
-        );
-      },
+  session: session,
+  builder: (context, s) {
+    final e = s.engine as NumberGuess?;
+    final t = Theme.of(context).textTheme;
+    if (e == null) return GameFrame(session: s, title: 'Guess the number', child: const SizedBox.shrink());
+    return GameFrame(
+      session: s,
+      title: 'Guess the number',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('It\'s between ${e.lo} and ${e.hi}.', style: t.titleMedium, textAlign: TextAlign.center),
+          for (final (seat, g, hint) in e.guesses.reversed.take(5)) Text('${s.nameOf(seat)}: $g → $hint', style: t.bodyMedium),
+          if (!e.over)
+            GameTextInput(
+              hint: 'Your guess',
+              maxLength: 3,
+              enabled: s.myTurn,
+              onSend: (v) async {
+                final n = int.tryParse(v);
+                if (n != null) await tryMove(context, s, {'g': n});
+              },
+            ),
+        ],
+      ),
     );
+  },
+);
 
 Widget hangmanView(GameSession session) => SessionBuilder(
-      session: session,
-      builder: (context, s) {
-        final e = s.engine as Hangman?;
-        final t = Theme.of(context).textTheme;
-        if (e == null) return GameFrame(session: s, title: 'Hangman', child: const SizedBox.shrink());
-        return GameFrame(
-          session: s,
-          title: 'Hangman',
-          scores: e.scores,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text('${e.pick.category} · ${Hangman.maxWrong - e.wrong} wrong guesses left', style: t.bodyMedium, textAlign: TextAlign.center),
-            const SizedBox(height: 8),
-            Text(e.masked, key: const Key('hangman_word'), style: t.headlineSmall?.copyWith(letterSpacing: 2), textAlign: TextAlign.center),
-            const SizedBox(height: 8),
-            Wrap(spacing: 4, runSpacing: 4, alignment: WrapAlignment.center, children: [
+  session: session,
+  builder: (context, s) {
+    final e = s.engine as Hangman?;
+    final t = Theme.of(context).textTheme;
+    if (e == null) return GameFrame(session: s, title: 'Hangman', child: const SizedBox.shrink());
+    return GameFrame(
+      session: s,
+      title: 'Hangman',
+      scores: e.scores,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('${e.pick.category} · ${Hangman.maxWrong - e.wrong} wrong guesses left', style: t.bodyMedium, textAlign: TextAlign.center),
+          const SizedBox(height: 8),
+          Text(e.masked, key: const Key('hangman_word'), style: t.headlineSmall?.copyWith(letterSpacing: 2), textAlign: TextAlign.center),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            alignment: WrapAlignment.center,
+            children: [
               for (final l in 'abcdefghijklmnopqrstuvwxyz'.split(''))
                 SizedBox(
                   width: 36,
                   height: 36,
                   child: OutlinedButton(
                     key: Key('letter_$l'),
-                    style: OutlinedButton.styleFrom(padding: EdgeInsets.zero),
+                    style: OutlinedButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(36, 36)),
                     onPressed: s.myTurn && !e.tried.contains(l) ? () => tryMove(context, s, {'a': 'letter', 'l': l}) : null,
                     child: Text(l.toUpperCase()),
                   ),
                 ),
-            ]),
-            const SizedBox(height: 8),
-            GameTextInput(hint: 'Guess the whole word', maxLength: 40, enabled: s.myTurn, onSend: (w) => tryMove(context, s, {'a': 'word', 'w': w})),
-          ]),
-        );
-      },
+            ],
+          ),
+          const SizedBox(height: 8),
+          GameTextInput(hint: 'Guess the whole word', maxLength: 40, enabled: s.myTurn, onSend: (w) => tryMove(context, s, {'a': 'word', 'w': w})),
+        ],
+      ),
     );
+  },
+);
 
 /// Atlas and Antakshari share a screen: the chain so far and your entry.
 Widget chainView(GameSession session, String title, String hint) => SessionBuilder(
-      session: session,
-      builder: (context, s) {
-        final e = s.engine as ChainGame?;
-        final t = Theme.of(context).textTheme;
-        final c = TapriColors.of(context);
-        if (e == null) return GameFrame(session: s, title: title, child: const SizedBox.shrink());
-        return GameFrame(
-          session: s,
-          title: title,
-          scores: e.scores,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (!e.over) Text('Next one starts with  ${e.need.toUpperCase()}', style: t.titleMedium, textAlign: TextAlign.center),
-            if (e.out.isNotEmpty) Text('Out: ${e.out.map(s.nameOf).join(', ')}', style: t.bodySmall?.copyWith(color: c.danger)),
-            for (final (seat, w) in e.said.reversed.take(6)) Text('${s.nameOf(seat)}: ${s.displayText(w)}', style: t.bodyMedium),
-            if (!e.over) ...[
-              GameTextInput(hint: hint, enabled: s.myTurn, onSend: (w) => tryMove(context, s, {'a': 'say', 'w': w})),
-              TextButton(onPressed: s.myTurn ? () => tryMove(context, s, {'a': 'pass'}) : null, child: const Text("Pass (you're out)")),
-            ],
-          ]),
-        );
-      },
+  session: session,
+  builder: (context, s) {
+    final e = s.engine as ChainGame?;
+    final t = Theme.of(context).textTheme;
+    final c = TapriColors.of(context);
+    if (e == null) return GameFrame(session: s, title: title, child: const SizedBox.shrink());
+    return GameFrame(
+      session: s,
+      title: title,
+      scores: e.scores,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!e.over) Text('Next one starts with  ${e.need.toUpperCase()}', style: t.titleMedium, textAlign: TextAlign.center),
+          if (e.out.isNotEmpty) Text('Out: ${e.out.map(s.nameOf).join(', ')}', style: t.bodySmall?.copyWith(color: c.danger)),
+          for (final (seat, w) in e.said.reversed.take(6)) Text('${s.nameOf(seat)}: ${s.displayText(w)}', style: t.bodyMedium),
+          if (!e.over) ...[
+            GameTextInput(hint: hint, enabled: s.myTurn, onSend: (w) => tryMove(context, s, {'a': 'say', 'w': w})),
+            TextButton(onPressed: s.myTurn ? () => tryMove(context, s, {'a': 'pass'}) : null, child: const Text("Pass (you're out)")),
+          ],
+        ],
+      ),
     );
+  },
+);
 
 /// Twenty questions: the thinker keeps the secret on their own phone.
 Widget twentyQView(GameSession session) => SessionBuilder(
-      session: session,
-      builder: (context, s) {
-        final e = s.engine as TwentyQuestions?;
-        final t = Theme.of(context).textTheme;
-        if (e == null) return GameFrame(session: s, title: '20 questions', child: const SizedBox.shrink());
-        final thinking = e.thinker == s.mySeat;
-        final last = e.log.isEmpty ? null : e.log.last;
-        return GameFrame(
-          session: s,
-          title: '20 questions',
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(thinking ? 'You are thinking of something.' : '${s.nameOf(e.thinker)} is thinking of something.', style: t.bodyMedium),
-            Text('${TwentyQuestions.limit - e.used} questions left', style: t.bodySmall),
-            for (final (seat, kind, text, answer) in e.log.reversed.take(6))
-              Text('${s.nameOf(seat)} ${kind == 'guess' ? 'guessed' : 'asked'}: ${s.displayText(text)}${answer == null ? '' : '  →  $answer'}', style: t.bodyMedium),
-            if (e.phase == 'secret' && thinking)
-              GameTextInput(
-                hint: 'Something everyone knows (a thing, an animal, a place)',
-                maxLength: 40,
-                enabled: s.myTurn,
-                onSend: (secret) {
-                  final salt = randomHex();
-                  s.private['secret'] = secret;
-                  s.private['salt'] = salt;
-                  return tryMove(context, s, {'a': 'secret', 'h': commitHash(secret, salt)});
-                },
-              ),
-            if (e.phase == 'ask' && s.myTurn) ...[
-              GameTextInput(hint: 'Ask a yes or no question', enabled: true, onSend: (q) => tryMove(context, s, {'a': 'ask', 'q': q})),
-              GameTextInput(hint: 'Or guess the answer', maxLength: 40, enabled: true, onSend: (g) => tryMove(context, s, {'a': 'guess', 'g': g})),
-            ],
-            if (e.phase == 'answer' && thinking && last != null)
-              last.$2 == 'ask'
-                  ? ChoiceRow(session: s, choices: [('Yes', {'a': 'ans', 'r': 'yes'}), ('No', {'a': 'ans', 'r': 'no'}), ('Maybe', {'a': 'ans', 'r': 'maybe'})])
-                  : ChoiceRow(session: s, choices: [('Right!', {'a': 'judge', 'ok': true}), ('Wrong', {'a': 'judge', 'ok': false})]),
-            if (thinking && s.private['secret'] != null) Text('Your secret: ${s.private['secret']}', style: t.bodySmall),
-          ]),
-        );
-      },
+  session: session,
+  builder: (context, s) {
+    final e = s.engine as TwentyQuestions?;
+    final t = Theme.of(context).textTheme;
+    if (e == null) return GameFrame(session: s, title: '20 questions', child: const SizedBox.shrink());
+    final thinking = e.thinker == s.mySeat;
+    final last = e.log.isEmpty ? null : e.log.last;
+    return GameFrame(
+      session: s,
+      title: '20 questions',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(thinking ? 'You are thinking of something.' : '${s.nameOf(e.thinker)} is thinking of something.', style: t.bodyMedium),
+          Text('${TwentyQuestions.limit - e.used} questions left', style: t.bodySmall),
+          for (final (seat, kind, text, answer) in e.log.reversed.take(6))
+            Text(
+              '${s.nameOf(seat)} ${kind == 'guess' ? 'guessed' : 'asked'}: ${s.displayText(text)}${answer == null ? '' : '  →  $answer'}',
+              style: t.bodyMedium,
+            ),
+          if (e.phase == 'secret' && thinking)
+            GameTextInput(
+              hint: 'Something everyone knows (a thing, an animal, a place)',
+              maxLength: 40,
+              enabled: s.myTurn,
+              onSend: (secret) {
+                final salt = randomHex();
+                s.private['secret'] = secret;
+                s.private['salt'] = salt;
+                return tryMove(context, s, {'a': 'secret', 'h': commitHash(secret, salt)});
+              },
+            ),
+          if (e.phase == 'ask' && s.myTurn) ...[
+            GameTextInput(hint: 'Ask a yes or no question', enabled: true, onSend: (q) => tryMove(context, s, {'a': 'ask', 'q': q})),
+            GameTextInput(hint: 'Or guess the answer', maxLength: 40, enabled: true, onSend: (g) => tryMove(context, s, {'a': 'guess', 'g': g})),
+          ],
+          if (e.phase == 'answer' && thinking && last != null)
+            last.$2 == 'ask'
+                ? ChoiceRow(
+                    session: s,
+                    choices: [
+                      ('Yes', {'a': 'ans', 'r': 'yes'}),
+                      ('No', {'a': 'ans', 'r': 'no'}),
+                      ('Maybe', {'a': 'ans', 'r': 'maybe'}),
+                    ],
+                  )
+                : ChoiceRow(
+                    session: s,
+                    choices: [
+                      ('Right!', {'a': 'judge', 'ok': true}),
+                      ('Wrong', {'a': 'judge', 'ok': false}),
+                    ],
+                  ),
+          if (thinking && s.private['secret'] != null) Text('Your secret: ${s.private['secret']}', style: t.bodySmall),
+        ],
+      ),
     );
+  },
+);
 
 void twentyQAutoplay(GameSession s) {
   final e = s.engine;
@@ -171,56 +205,70 @@ class _TwoTruthsViewState extends State<TwoTruthsView> {
 
   @override
   Widget build(BuildContext context) => SessionBuilder(
-        session: widget.session,
-        builder: (context, s) {
-          final e = s.engine as TwoTruths?;
-          final t = Theme.of(context).textTheme;
-          if (e == null) return GameFrame(session: s, title: 'Two truths and a lie', child: const SizedBox.shrink());
-          final telling = e.teller == s.mySeat;
-          return GameFrame(
-            session: s,
-            title: 'Two truths and a lie',
-            scores: e.scores,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (e.lastLie != null && e.phase == 'tell' && e.teller > 0) Text('The lie was number ${e.lastLie! + 1}.', style: t.bodyMedium),
-              if (e.phase == 'tell' && telling) ...[
-                Text('Write two true things about yourself and one lie. Nothing that says who you are or where to find you.', style: t.bodyMedium),
-                for (var i = 0; i < 3; i++)
-                  Row(children: [
+    session: widget.session,
+    builder: (context, s) {
+      final e = s.engine as TwoTruths?;
+      final t = Theme.of(context).textTheme;
+      if (e == null) return GameFrame(session: s, title: 'Two truths and a lie', child: const SizedBox.shrink());
+      final telling = e.teller == s.mySeat;
+      return GameFrame(
+        session: s,
+        title: 'Two truths and a lie',
+        scores: e.scores,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (e.lastLie != null && e.phase == 'tell' && e.teller > 0) Text('The lie was number ${e.lastLie! + 1}.', style: t.bodyMedium),
+            if (e.phase == 'tell' && telling) ...[
+              Text('Write two true things about yourself and one lie. Nothing that says who you are or where to find you.', style: t.bodyMedium),
+              for (var i = 0; i < 3; i++)
+                Row(
+                  children: [
                     ChoiceChip(key: Key('tt_lie_$i'), label: const Text('Lie'), selected: _lie == i, onSelected: (_) => setState(() => _lie = i)),
                     const SizedBox(width: 6),
-                    Expanded(child: TextField(key: Key('tt_$i'), controller: _c[i], maxLength: 120, decoration: InputDecoration(hintText: 'Statement ${i + 1}', counterText: ''))),
-                  ]),
-                Text('Mark which one is the lie.', style: t.bodySmall),
-                FilledButton(
-                  key: const Key('tt_tell'),
-                  onPressed: () {
-                    final texts = [for (final c in _c) cleanGameText(c.text)];
-                    final salt = randomHex();
-                    s.private['lie'] = _lie;
-                    s.private['salt'] = salt;
-                    tryMove(context, s, {'a': 'tell', 's': texts, 'h': commitHash(_lie, salt)});
-                  },
-                  child: const Text('Share'),
-                ),
-              ] else if (e.phase == 'tell')
-                Text('${s.nameOf(e.teller)} is writing…', style: t.bodyMedium),
-              if (e.phase == 'vote' || e.phase == 'reveal') ...[
-                Text(telling ? 'They are guessing your lie.' : 'Which one is the lie?', style: t.titleMedium),
-                for (var i = 0; i < e.statements.length; i++)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: OutlinedButton(
-                      key: Key('tt_vote_$i'),
-                      onPressed: s.needMySealed ? () => tryMove(context, s, {'v': i}) : null,
-                      child: Text('${i + 1}. ${s.displayText(e.statements[i])}'),
+                    Expanded(
+                      child: TextField(
+                        key: Key('tt_$i'),
+                        controller: _c[i],
+                        maxLength: 120,
+                        decoration: InputDecoration(hintText: 'Statement ${i + 1}', counterText: ''),
+                      ),
                     ),
+                  ],
+                ),
+              Text('Mark which one is the lie.', style: t.bodySmall),
+              FilledButton(
+                style: compactButton,
+                key: const Key('tt_tell'),
+                onPressed: () {
+                  final texts = [for (final c in _c) cleanGameText(c.text)];
+                  final salt = randomHex();
+                  s.private['lie'] = _lie;
+                  s.private['salt'] = salt;
+                  tryMove(context, s, {'a': 'tell', 's': texts, 'h': commitHash(_lie, salt)});
+                },
+                child: const Text('Share'),
+              ),
+            ] else if (e.phase == 'tell')
+              Text('${s.nameOf(e.teller)} is writing…', style: t.bodyMedium),
+            if (e.phase == 'vote' || e.phase == 'reveal') ...[
+              Text(telling ? 'They are guessing your lie.' : 'Which one is the lie?', style: t.titleMedium),
+              for (var i = 0; i < e.statements.length; i++)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: OutlinedButton(
+                    style: compactButton,
+                    key: Key('tt_vote_$i'),
+                    onPressed: s.needMySealed ? () => tryMove(context, s, {'v': i}) : null,
+                    child: Text('${i + 1}. ${s.displayText(e.statements[i])}'),
                   ),
-              ],
-            ]),
-          );
-        },
+                ),
+            ],
+          ],
+        ),
       );
+    },
+  );
 }
 
 void twoTruthsAutoplay(GameSession s) {
@@ -349,24 +397,29 @@ class _DrawGuessViewState extends State<DrawGuessView> {
 
   @override
   Widget build(BuildContext context) => SessionBuilder(
-        session: widget.session,
-        builder: (context, s) {
-          final e = s.engine as DrawGuess?;
-          final t = Theme.of(context).textTheme;
-          final c = TapriColors.of(context);
-          if (e == null) return GameFrame(session: s, title: 'Draw and guess', child: const SizedBox.shrink());
-          final drawing = e.drawer == s.mySeat;
-          return GameFrame(
-            session: s,
-            title: 'Draw and guess',
-            scores: e.scores,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (e.lastWord != null && e.phase == 'pick') Text('Last word: ${e.lastWord}', style: t.bodyMedium),
-              if (e.phase == 'pick' && drawing) ...[
-                Text('Pick a word to draw:', style: t.titleMedium),
-                Wrap(spacing: 8, children: [
+    session: widget.session,
+    builder: (context, s) {
+      final e = s.engine as DrawGuess?;
+      final t = Theme.of(context).textTheme;
+      final c = TapriColors.of(context);
+      if (e == null) return GameFrame(session: s, title: 'Draw and guess', child: const SizedBox.shrink());
+      final drawing = e.drawer == s.mySeat;
+      return GameFrame(
+        session: s,
+        title: 'Draw and guess',
+        scores: e.scores,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (e.lastWord != null && e.phase == 'pick') Text('Last word: ${e.lastWord}', style: t.bodyMedium),
+            if (e.phase == 'pick' && drawing) ...[
+              Text('Pick a word to draw:', style: t.titleMedium),
+              Wrap(
+                spacing: 8,
+                children: [
                   for (final w in _choices(s))
                     FilledButton.tonal(
+                      style: compactButton,
                       key: Key('draw_word_$w'),
                       onPressed: () {
                         final salt = randomHex();
@@ -376,34 +429,39 @@ class _DrawGuessViewState extends State<DrawGuessView> {
                       },
                       child: Text(w),
                     ),
-                ]),
-              ] else if (e.phase == 'pick')
-                Text('${s.nameOf(e.drawer)} is picking a word…', style: t.bodyMedium),
-              if (e.phase == 'draw') ...[
-                Text(drawing ? 'Draw: ${s.private['word']}' : '${s.nameOf(e.drawer)} is drawing. Guess it!', style: t.titleMedium),
-                AspectRatio(
-                  aspectRatio: 1,
-                  child: LayoutBuilder(
-                    builder: (context, box) => GestureDetector(
-                      onPanStart: drawing ? (d) => setState(() => _current = []) : null,
-                      onPanUpdate: drawing ? (d) => _addPoint(d.localPosition, box.biggest) : null,
-                      onPanEnd: drawing
-                          ? (_) {
-                              _flush();
-                              setState(() => _current = []);
-                            }
-                          : null,
-                      child: Container(
-                        decoration: BoxDecoration(color: Colors.white, border: Border.all(color: c.border)),
-                        child: CustomPaint(painter: _StrokePainter([..._strokes(s), if (_current.length >= 4) _current])),
+                ],
+              ),
+            ] else if (e.phase == 'pick')
+              Text('${s.nameOf(e.drawer)} is picking a word…', style: t.bodyMedium),
+            if (e.phase == 'draw') ...[
+              Text(drawing ? 'Draw: ${s.private['word']}' : '${s.nameOf(e.drawer)} is drawing. Guess it!', style: t.titleMedium),
+              AspectRatio(
+                aspectRatio: 1,
+                child: LayoutBuilder(
+                  builder: (context, box) => GestureDetector(
+                    onPanStart: drawing ? (d) => setState(() => _current = []) : null,
+                    onPanUpdate: drawing ? (d) => _addPoint(d.localPosition, box.biggest) : null,
+                    onPanEnd: drawing
+                        ? (_) {
+                            _flush();
+                            setState(() => _current = []);
+                          }
+                        : null,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        border: Border.all(color: c.border),
                       ),
+                      child: CustomPaint(painter: _StrokePainter([..._strokes(s), if (_current.length >= 4) _current])),
                     ),
                   ),
                 ),
-                for (final (seat, g, _) in _guesses(s).reversed.take(4)) Text('${s.nameOf(seat)}: ${s.displayText(g)}', style: t.bodySmall),
-                if (e.gotIt.isNotEmpty) Text('Got it: ${e.gotIt.map(s.nameOf).join(', ')}', style: t.bodyMedium?.copyWith(color: c.online)),
-                if (drawing)
-                  Row(children: [
+              ),
+              for (final (seat, g, _) in _guesses(s).reversed.take(4)) Text('${s.nameOf(seat)}: ${s.displayText(g)}', style: t.bodySmall),
+              if (e.gotIt.isNotEmpty) Text('Got it: ${e.gotIt.map(s.nameOf).join(', ')}', style: t.bodyMedium?.copyWith(color: c.online)),
+              if (drawing)
+                Row(
+                  children: [
                     TextButton(
                       onPressed: () {
                         _strokes(s).clear();
@@ -414,23 +472,25 @@ class _DrawGuessViewState extends State<DrawGuessView> {
                     ),
                     const Spacer(),
                     TextButton(onPressed: () => endDrawRound(s), child: const Text('End round')),
-                  ])
-                else if (!e.gotIt.contains(s.mySeat))
-                  GameTextInput(
-                    hint: 'Your guess',
-                    maxLength: 40,
-                    enabled: true,
-                    onSend: (g) async {
-                      _guesses(s).add((s.mySeat, g, false));
-                      await s.sendExtra({'k': 'g', 't': g}, toSeats: [e.drawer]);
-                      setState(() {});
-                    },
-                  ),
-              ],
-            ]),
-          );
-        },
+                  ],
+                )
+              else if (!e.gotIt.contains(s.mySeat))
+                GameTextInput(
+                  hint: 'Your guess',
+                  maxLength: 40,
+                  enabled: true,
+                  onSend: (g) async {
+                    _guesses(s).add((s.mySeat, g, false));
+                    await s.sendExtra({'k': 'g', 't': g}, toSeats: [e.drawer]);
+                    setState(() {});
+                  },
+                ),
+            ],
+          ],
+        ),
       );
+    },
+  );
 }
 
 class _StrokePainter extends CustomPainter {

@@ -72,8 +72,8 @@ class TapriApi {
   Future<void> logout() => api.post('/me/logout');
   Future<void> deleteAccount() => api.delete('/me');
 
-  Future<MatchState> join({String mode = 'text', String? mood, MatchFilters filters = const MatchFilters()}) async =>
-      MatchState.fromJson(await api.post('/match/join', {'mode': mode, 'mood': ?mood, 'filters': filters.toJson()}));
+  Future<MatchState> join({String mode = 'text', String? mood, MatchFilters filters = const MatchFilters(), String? event}) async =>
+      MatchState.fromJson(await api.post('/match/join', {'mode': mode, 'mood': ?mood, 'filters': filters.toJson(), 'event': ?event}));
 
   Future<MatchState> poll() async => MatchState.fromJson(await api.get('/match/poll'));
   Future<void> cancel() => api.post('/match/cancel');
@@ -136,4 +136,95 @@ class TapriApi {
 
   Future<int> sendGift(String roomId, String giftKey) async =>
       ((await api.post('/gifts', {'room_id': roomId, 'gift_key': giftKey}))['coins'] as num?)?.toInt() ?? 0;
+
+  // --- Icebreakers, store, events -----------------------------------------
+
+  Future<Map<int, String>> icebreakers() async {
+    final list = (await api.get('/icebreakers'))['icebreakers'] as List;
+    return {for (final e in list.cast<Map>()) (e['id'] as num).toInt(): e['text'] as String};
+  }
+
+  Future<(int, List<StoreItem>, String?, String?)> store() async {
+    final j = await api.get('/store');
+    return (
+      (j['coins'] as num?)?.toInt() ?? 0,
+      [for (final i in (j['items'] as List).cast<Map>()) StoreItem.fromJson(i.cast<String, dynamic>())],
+      j['chat_skin'] as String?,
+      j['profile_theme'] as String?,
+    );
+  }
+
+  Future<int> buyItem(String key) async => ((await api.post('/store/buy', {'key': key}))['coins'] as num).toInt();
+
+  Future<void> wear({String? chatSkin, String? profileTheme}) =>
+      api.put('/store/active', {'chat_skin': chatSkin, 'profile_theme': profileTheme}..removeWhere((k, v) => v == null));
+
+  Future<List<TapriEvent>> events() async =>
+      [for (final e in ((await api.get('/events'))['events'] as List).cast<Map>()) TapriEvent.fromJson(e.cast<String, dynamic>())];
+
+  Future<Map<String, dynamic>> buyBoost() => api.post('/boost');
+
+  // --- Reconnect ---------------------------------------------------------
+
+  Future<(int, List<ReconnectChat>)> reconnectList() async {
+    final j = await api.get('/reconnect');
+    return (
+      (j['cost_coins'] as num?)?.toInt() ?? 0,
+      [for (final c in (j['chats'] as List).cast<Map>()) ReconnectChat.fromJson(c.cast<String, dynamic>())],
+    );
+  }
+
+  /// Returns the new chat when both have asked, otherwise the status.
+  Future<(String, MatchFound?)> reconnect(String roomId) async {
+    final j = await api.post('/reconnect', {'room_id': roomId});
+    final status = j['status'] as String;
+    return (status, status == 'matched' ? MatchFound.fromJson(j) : null);
+  }
+
+  // --- Verification ------------------------------------------------------
+
+  Future<(String, String, String)> startVerification() async {
+    final j = await api.post('/verify');
+    return (j['id'].toString(), j['gesture'] as String, j['status'] as String);
+  }
+
+  Future<Map<String, dynamic>> verificationStatus() => api.get('/verify');
+
+  Future<void> sendSelfie(String id, String jpegBase64) => api.post('/verify/$id/photo', {'jpeg_base64': jpegBase64});
+
+  // --- Photos ------------------------------------------------------------
+
+  /// Ask to send one view-once photo. Returns its id and how long it shows.
+  Future<(String, int)> photoTicket(String roomId) async {
+    final j = await api.post('/photos', {'room_id': roomId});
+    return (j['pid'].toString(), (j['seconds'] as num?)?.toInt() ?? 10);
+  }
+
+  // --- Rooms -------------------------------------------------------------
+
+  Future<(List<RoomSummary>, List<String>, List<String>)> rooms(String kind) async {
+    final j = await api.get('/rooms?kind=$kind');
+    return (
+      [for (final r in (j['rooms'] as List).cast<Map>()) RoomSummary.fromJson(r.cast<String, dynamic>())],
+      (j['topics'] as List).cast<String>(),
+      (j['languages'] as List).cast<String>(),
+    );
+  }
+
+  Future<RoomJoin> createRoom(String kind, String topic, String language) async =>
+      RoomJoin.fromJson(await api.post('/rooms', {'kind': kind, 'topic': topic, 'language': language}));
+
+  Future<RoomJoin> joinRoom(String id) async => RoomJoin.fromJson(await api.post('/rooms/$id/join'));
+
+  Future<List<RoomMember>> roomMembers(String id) async =>
+      [for (final m in ((await api.get('/rooms/$id'))['members'] as List).cast<Map>()) RoomMember.fromJson(m.cast<String, dynamic>())];
+
+  Future<void> leaveRoom(String id) => api.post('/rooms/$id/leave');
+  Future<void> removeFromRoom(String id, String userId) => api.post('/rooms/$id/remove', {'user_id': userId});
+  Future<void> raiseHand(String id) => api.post('/rooms/$id/hand');
+  Future<void> setSpeaker(String id, String userId, bool speak) => api.post('/rooms/$id/speakers', {'user_id': userId, 'speak': speak});
+  Future<int> tip(String id, int coins) async => ((await api.post('/rooms/$id/tips', {'coins': coins}))['coins'] as num).toInt();
+
+  Future<void> reportInRoom({required String roomId, required String userId, required String reason, required List<Map<String, dynamic>> messages}) =>
+      api.post('/reports', {'room_id': roomId, 'reported_user_id': userId, 'reason': reason, 'messages': messages, 'also_block': true});
 }

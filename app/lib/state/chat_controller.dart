@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -8,6 +9,7 @@ import '../core/flags.dart';
 import '../core/models.dart';
 import '../games/hub.dart';
 import '../services/chat_transport.dart';
+import '../services/media.dart';
 
 enum ChatPhase { connecting, live, ended }
 
@@ -42,6 +44,26 @@ class ChatController extends ChangeNotifier {
 
   /// Games in this chat, when games are switched on and we know who we are.
   GameHub? games;
+
+  /// Icebreakers by number, from the server's list.
+  Map<int, String> icebreakerTexts = const {};
+  DateTime _lastIce = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// View-once photos. Only photos the server announced may arrive; their
+  /// bytes live in memory until opened once, then they're gone.
+  NudityScanner? scanner;
+  final Map<String, int> _allowedPhotos = {};
+  final Map<String, Map<int, List<int>>> _incoming = {};
+  final Map<String, Uint8List> _photos = {};
+
+  /// Live translation of the other person's messages, on the phone.
+  Translator? translator;
+  String translateTo = 'en';
+  bool translateOn = false;
+  final Map<String, String> translations = {};
+
+  /// Watch together.
+  final watch = WatchTogether();
 
   ChatController({required this.match, required this.transport, ContentFilter? filter, String? myId, FeatureFlags flags = FeatureFlags.empty})
       : filter = filter ?? ContentFilter() {
@@ -114,6 +136,19 @@ class ChatController extends ChangeNotifier {
       case PeerGamePacket(:final from, :final packet):
         games?.handle(from, packet);
         return;
+      case ServerNotice(:final data):
+        _onServer(data);
+      case PeerIcebreaker(:final id):
+        final text = icebreakerTexts[id];
+        final now = DateTime.now();
+        if (text == null || now.difference(_lastIce).inMilliseconds < 2000) return;
+        _lastIce = now;
+        _add(ChatMessage(id: 'i${now.microsecondsSinceEpoch}', mine: false, text: text, at: now, kind: 'ice'));
+      case PeerPhotoChunk(:final pid, :final index, :final count, :final bytes):
+        _onPhotoChunk(pid, index, count, bytes);
+        return;
+      case PeerWatch(:final action, :final videoId, :final positionMs):
+        watch.fromPeer(action, videoId, positionMs);
       case PeerMessage(:final id, :final text, :final at):
         if (!_seen.add('p$id')) return;
         peerTyping = false;
@@ -126,6 +161,7 @@ class ChatController extends ChangeNotifier {
             text: text,
             at: at,
             hiddenNote: verdict == FilterResult.ok ? null : ContentFilter.hiddenNote(verdict)));
+        if (translateOn && verdict == FilterResult.ok) _translate(id, text);
       case PeerTyping():
         peerTyping = true;
         _typingTimer?.cancel();
@@ -217,6 +253,111 @@ class ChatController extends ChangeNotifier {
     } catch (_) {}
   }
 
+  // --- Icebreakers ----------------------------------------------------------
+
+  /// Shows an icebreaker from the list and sends the other side its number.
+  Future<void> sendIcebreaker(int id) async {
+    final text = icebreakerTexts[id];
+    if (text == null || phase != ChatPhase.live) return;
+    final now = DateTime.now();
+    _add(ChatMessage(id: 'i${now.microsecondsSinceEpoch}', mine: true, text: text, at: now, kind: 'ice'));
+    notifyListeners();
+    try {
+      await transport.sendRaw(ChatWire.icebreaker(id));
+    } catch (_) {}
+  }
+
+  // --- Server notices and view-once photos ---------------------------------
+
+  void _onServer(Map<String, dynamic> d) {
+    if (d['t'] == 'photo_ok' && d['from']?.toString() == match.peer.id) {
+      final pid = d['pid']?.toString();
+      final secs = d['seconds'];
+      if (pid != null && _allowedPhotos.length < 20) _allowedPhotos[pid] = secs is int ? secs.clamp(3, 30) : 10;
+    }
+  }
+
+  void _onPhotoChunk(String pid, int index, int count, List<int> bytes) {
+    // A photo the server didn't announce is dropped.
+    if (!_allowedPhotos.containsKey(pid) || _photos.containsKey(pid)) return;
+    final parts = _incoming.putIfAbsent(pid, () => {});
+    if (_incoming.length > 2) {
+      _incoming.remove(pid);
+      return;
+    }
+    parts[index] = bytes;
+    if (parts.length < count) return;
+    _incoming.remove(pid);
+    final all = <int>[for (var i = 0; i < count; i++) ...?parts[i]];
+    if (parts.length != count || all.length > 200 * 1024) return;
+    _checkIncoming(pid, Uint8List.fromList(all));
+  }
+
+  Future<void> _checkIncoming(String pid, Uint8List jpeg) async {
+    final size = jpegSize(jpeg);
+    final sane = size != null && size.$1 <= maxIncomingPhotoSide && size.$2 <= maxIncomingPhotoSide;
+    final score = sane ? await scanner?.score(jpeg) : null;
+    final now = DateTime.now();
+    final safe = score != null && score < NudityScanner.blockAt;
+    if (safe) _photos[pid] = jpeg;
+    _add(ChatMessage(id: pid, mine: false, text: safe ? 'Photo' : photoBlockedNote, at: now, kind: 'photo', hiddenNote: safe ? null : photoBlockedNote));
+    notifyListeners();
+  }
+
+  bool hasPhoto(String pid) => _photos.containsKey(pid);
+
+  /// How long a photo shows once opened.
+  int photoSeconds(String pid) => _allowedPhotos[pid] ?? 10;
+
+  /// Opens a view-once photo. After this it's gone from the phone.
+  Uint8List? openPhoto(String pid) => _photos.remove(pid);
+
+  /// Sends a photo the server gave a ticket for. [jpeg] has been checked.
+  Future<void> sendPhoto(String pid, Uint8List jpeg) async {
+    if (phase != ChatPhase.live) return;
+    final n = (jpeg.length / ChatWire.photoChunkBytes).ceil();
+    if (n > ChatWire.maxPhotoChunks) return;
+    for (var i = 0; i < n; i++) {
+      final end = (i + 1) * ChatWire.photoChunkBytes;
+      await transport.sendRaw(ChatWire.photoChunk(pid, i, n, jpeg.sublist(i * ChatWire.photoChunkBytes, end > jpeg.length ? jpeg.length : end)));
+    }
+    _add(ChatMessage(id: pid, mine: true, text: 'You sent a view-once photo', at: DateTime.now(), kind: 'photo'));
+    notifyListeners();
+  }
+
+  // --- Translation ---------------------------------------------------------
+
+  void setTranslate(bool on) {
+    translateOn = on && translator != null;
+    if (translateOn) {
+      for (final m in messages.where((m) => !m.mine && m.kind == 'text' && !m.isHidden && !translations.containsKey(m.id))) {
+        _translate(m.id, m.text);
+      }
+    }
+    notifyListeners();
+  }
+
+  Future<void> _translate(String id, String text) async {
+    final t = await translator?.translate(text, translateTo);
+    if (t == null || t.trim().isEmpty || t == text) return;
+    // The translation goes through the same filter: a number written out in
+    // one language comes back as digits in another.
+    if (filter.check(t) != FilterResult.ok) return;
+    translations[id] = t;
+    notifyListeners();
+  }
+
+  // --- Watch together ------------------------------------------------------
+
+  Future<void> sendWatch(String action, {String? videoId, int positionMs = 0}) async {
+    if (phase != ChatPhase.live) return;
+    watch.fromMe(action, videoId, positionMs);
+    notifyListeners();
+    try {
+      await transport.sendRaw(ChatWire.watch(action, videoId, positionMs));
+    } catch (_) {}
+  }
+
   /// Tells the other side we're typing, at most every 3 seconds.
   void typing() {
     if (phase != ChatPhase.live) return;
@@ -265,6 +406,66 @@ class ChatController extends ChangeNotifier {
     _sub?.cancel();
     transport.close();
     messages.clear();
+    _photos.clear();
+    _incoming.clear();
+    translations.clear();
     super.dispose();
   }
+}
+
+/// Watch together: one side suggests a YouTube video, the other must say
+/// yes before anything loads, then play, pause and seek stay in step.
+class WatchTogether extends ChangeNotifier {
+  /// A video the other person suggested that we haven't said yes to.
+  String? offered;
+
+  /// The video both have agreed to.
+  String? videoId;
+  bool playing = false;
+  int positionMs = 0;
+
+  /// Set when the other side wants us to jump to a time.
+  int? seekTo;
+
+  void fromPeer(String action, String? video, int pos) {
+    switch (action) {
+      case 'load':
+        if (video != null) offered = video;
+      case 'accept':
+        if (video != null && video == _proposed) videoId = video;
+      case 'play' || 'pause' || 'seek':
+        if (videoId == null) return;
+        playing = action == 'play' || (action == 'seek' && playing);
+        positionMs = pos;
+        seekTo = pos;
+      case 'stop':
+        videoId = null;
+        offered = null;
+        playing = false;
+    }
+    notifyListeners();
+  }
+
+  String? _proposed;
+
+  void fromMe(String action, String? video, int pos) {
+    switch (action) {
+      case 'load':
+        _proposed = video;
+      case 'accept':
+        videoId = offered;
+        offered = null;
+      case 'play' || 'pause' || 'seek':
+        playing = action == 'play' || (action == 'seek' && playing);
+        positionMs = pos;
+      case 'stop':
+        videoId = null;
+        offered = null;
+        _proposed = null;
+        playing = false;
+    }
+    notifyListeners();
+  }
+
+  bool get waitingForThem => _proposed != null && videoId == null;
 }

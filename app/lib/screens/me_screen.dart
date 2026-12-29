@@ -7,6 +7,8 @@ import '../state/app_state.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import 'premium_screen.dart';
+import 'store_screen.dart';
+import 'verify_screen.dart';
 import 'profile_setup_screen.dart';
 import 'rules_screen.dart';
 
@@ -28,6 +30,7 @@ class MeScreen extends StatelessWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(me?.nickname ?? '', style: t.titleLarge),
               if (me?.plus ?? false) const Pill('Plus'),
+              if ((me?.verified ?? false) && app.flags['verified_badge'].on) const Pill('Verified ✓'),
               if (app.flags['karma_score'].on) Text('Karma ${me?.karma ?? 0}', style: t.bodyMedium),
             ]),
           ),
@@ -40,6 +43,26 @@ class MeScreen extends StatelessWidget {
           title: const Text('Edit profile'),
           onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ProfileSetupScreen(editing: true))),
         ),
+        if (app.flags.usable('themes_skins') || app.flags.usable('voice_filters'))
+          ListTile(
+            key: const Key('open_store'),
+            leading: const Icon(Icons.palette_outlined),
+            title: const Text('Themes and voice filters'),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const StoreScreen())),
+          ),
+        if (app.flags.usable('verified_badge') && !(me?.verified ?? false))
+          ListTile(
+            key: const Key('open_verify'),
+            leading: const Icon(Icons.verified_outlined),
+            title: const Text('Get verified'),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const VerifyScreen())),
+          ),
+        if ((me?.creatorEarnings ?? 0) > 0)
+          ListTile(
+            leading: const Icon(Icons.savings_outlined),
+            title: Text('Tips earned: 🪙 ${me!.creatorEarnings}'),
+            subtitle: const Text('Cash-outs open once payouts are set up.'),
+          ),
         if (app.flags['plus_subscription'].on)
           ListTile(
             leading: const Icon(Icons.auto_awesome_outlined),

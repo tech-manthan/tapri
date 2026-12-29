@@ -10,6 +10,7 @@ import '../theme.dart';
 import '../widgets/common.dart';
 import 'filters_sheet.dart';
 import 'matching_screen.dart';
+import 'reconnect_screen.dart';
 import 'premium_screen.dart';
 
 class HomeScreen extends StatelessWidget {
@@ -52,6 +53,25 @@ class HomeScreen extends StatelessWidget {
               Text('${app.online} online now', key: const Key('online'), style: t.bodyMedium),
             ]),
             const SizedBox(height: 20),
+            for (final e in app.events.where((e) => e.live))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Panel(
+                  key: Key('event_${e.id}'),
+                  onTap: () => app.setEvent(app.event?.id == e.id ? null : e),
+                  child: Row(children: [
+                    Text(e.emoji, style: const TextStyle(fontSize: 28)),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(e.title, style: t.titleMedium),
+                        if (e.blurb.isNotEmpty) Text(e.blurb, style: t.bodySmall),
+                      ]),
+                    ),
+                    Pill(app.event?.id == e.id ? 'Joined' : 'Join'),
+                  ]),
+                ),
+              ),
             if (flags.usable('moods')) ...[
               Text("What's your mood?", style: t.titleMedium),
               const SizedBox(height: 8),
@@ -114,6 +134,36 @@ class HomeScreen extends StatelessWidget {
                 ]),
               ),
             ],
+            if (flags.usable('boost')) ...[
+              const SizedBox(height: 12),
+              Panel(
+                key: const Key('boost'),
+                onTap: () => _boost(context),
+                child: Row(children: [
+                  const Text('🚀', style: TextStyle(fontSize: 24)),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                        'Boost: get matched first for ${flags['boost'].cfg<int>('minutes', 30)} minutes (🪙 ${flags['boost'].cfg<int>('cost_coins', 50)})',
+                        style: t.titleMedium),
+                  ),
+                  const Icon(Icons.chevron_right),
+                ]),
+              ),
+            ],
+            if (flags.usable('reconnect')) ...[
+              const SizedBox(height: 12),
+              Panel(
+                key: const Key('reconnect'),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ReconnectScreen())),
+                child: Row(children: [
+                  const Text('🔁', style: TextStyle(fontSize: 24)),
+                  const SizedBox(width: 12),
+                  Expanded(child: Text('Reconnect with a recent chat', style: t.titleMedium)),
+                  const Icon(Icons.chevron_right),
+                ]),
+              ),
+            ],
             if (flags.usable('daily_streaks')) ...[
               const SizedBox(height: 12),
               Panel(
@@ -164,6 +214,17 @@ class HomeScreen extends StatelessWidget {
     try {
       app.setSkipsLeft(await app.api.claimRewardedSkips());
       if (context.mounted) showSnack(context, 'Skips added.');
+    } on ApiException catch (e) {
+      if (context.mounted) showSnack(context, e.message);
+    }
+  }
+
+  Future<void> _boost(BuildContext context) async {
+    final app = context.read<AppState>();
+    try {
+      final r = await app.api.buyBoost();
+      app.setCoins((r['coins'] as num).toInt());
+      if (context.mounted) showSnack(context, "Boosted. You'll be matched first for a while.");
     } on ApiException catch (e) {
       if (context.mounted) showSnack(context, e.message);
     }

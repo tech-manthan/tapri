@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tapri/core/api.dart';
 import 'package:tapri/core/session.dart';
+import 'package:tapri/games/catalog.dart';
+import 'package:tapri/games/hub.dart';
 import 'package:tapri/main.dart';
 import 'package:tapri/screens/sign_up_screen.dart';
 import 'package:tapri/services/ads.dart';
@@ -28,6 +30,8 @@ void main() {
       ads: const NoAds(),
       newTransport: () {
         final (mine, theirs) = LoopbackTransport.pair();
+        mine.id = 'me-1';
+        theirs.id = 'peer-1';
         peer = theirs;
         return mine;
       },
@@ -254,5 +258,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('local_video')), findsNothing);
     expect(find.byIcon(Icons.videocam_off), findsOneWidget);
+  });
+
+  testWidgets('a game invite shows in the chat and opens the game', (tester) async {
+    final f = {'on': true, 'locked': false, 'tier': 'free', 'config': {}};
+    server.flags['icebreakers'] = f;
+    server.flags['game_tictactoe'] = f;
+    await signedIn(tester);
+    await tester.tap(find.byKey(const Key('start_text')));
+    await tester.pumpAndSettle();
+    final hub = GameHub(me: 'peer-1', people: ['me-1'], send: (p, {to}) => peer.sendGame(p, to: to), flags: app.flags);
+    peer.events.listen((e) {
+      if (e is PeerGamePacket) hub.handle(e.from, e.packet);
+    });
+    hub.start(gameByKey('tictactoe')!);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('game_invite')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('game_accept')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Tic-tac-toe'), findsWidgets);
   });
 }
