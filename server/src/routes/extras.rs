@@ -233,6 +233,15 @@ pub async fn admin_create_event(State(state): State<AppState>, admin: Admin, App
     Ok(Json(json!({ "id": id })))
 }
 
+pub async fn admin_list_events(State(state): State<AppState>, _admin: Admin) -> AppResult<Json<Value>> {
+    let rows: Vec<EventRow> = sqlx::query_as(
+        "SELECT id, title, blurb, emoji, interest, starts_at, ends_at FROM events WHERE ends_at > now() ORDER BY starts_at LIMIT 100",
+    )
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(json!({ "events": rows.iter().map(event_json).collect::<Vec<_>>() })))
+}
+
 pub async fn admin_delete_event(State(state): State<AppState>, admin: Admin, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
     sqlx::query("DELETE FROM events WHERE id = $1").bind(id).execute(&state.db).await?;
     admin.audit(&state, "delete_event", Some(id.to_string()), json!({})).await;

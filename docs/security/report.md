@@ -1,9 +1,11 @@
 # Tapri security review
 
-Three rounds. Round 1 (V1 to V28) is below; round 2 (V29 to V49) chained
+Four rounds. Round 1 (V1 to V28) is below; round 2 (V29 to V49) chained
 problems together; round 3 (V50 to V64) was a full assessment of the server,
 the app, the deploy files and the running stack, with a threat model in
-[threat-model.md](threat-model.md).
+[threat-model.md](threat-model.md); round 4 (V65 to V70) covers the features
+added on December 29, 2026: games, the store, rooms, tips, photos,
+verification, reconnect, events, translation and watching together.
 
 ## Round 1
 
@@ -738,6 +740,154 @@ taken for the other person leaving` (it fails on the round 2 order).
 - **People.** A moderator with the admin token can still do anything the
   dashboard allows; the audit log only records it (C1 in the threat model).
 
+## Round 4
+
+December 29, 2026. Every feature added in this build was attacked the way the
+earlier rounds attacked the core: line-by-line reading of the new server
+routes and app code, hostile tests against the local server, random-input
+tests on every new packet type, and a look at where each new thing could leak
+data or turn into money. All new features are off by default.
+
+| Severity | Found | Fixed |
+|---|---|---|
+| High | 2 | 2 |
+| Medium | 2 | 2 |
+| Low | 2 | 2 |
+
+### Money
+
+**V65. Coins won for free could be tipped to a creator. High.**
+Coins come from purchases, but also from coin games, streaks and karma. Tips
+in creator rooms become creator earnings, which are meant to be paid out one
+day. Two accounts could play each other for coins every day, and a farm of
+accounts could tip one "creator" account: free coins in, real money out.
+Fix: a new `tippable_coins` balance holds only coins bought from Google Play.
+Tips can only use those; spending coins anywhere else lowers it with them (a
+database trigger keeps it at or below the balance). Free coins still buy
+skins, filters and boosts. Test: `free_coins_cant_be_tipped_and_spending_lowers_what_can`.
+
+**V66. Bought coins could be tipped, then refunded. High.**
+Buy coins, tip them to your own creator account, ask Google Play for a refund.
+The refund sweep took back what was left of the coins, but the tip had
+already moved to the creator's earnings.
+Fix: every tip now waits 120 days (`tips.hold_until`, Google Play's longest
+refund window) before it could count towards a payout, and a refund marks the
+buyer's tips of the last 120 days as `disputed`. Payouts aren't built yet;
+whatever pays them out must only pay tips past `hold_until` and not disputed.
+Test: the same test checks the hold; the refund marking runs in the refund
+sweep.
+
+### Rooms
+
+**V67. Someone removed from a room could come back in for a few minutes. Medium.**
+A LiveKit token stays valid for 5 minutes. Someone the host removed, someone
+who blocked a member, or someone banned mid-room could rejoin the LiveKit room
+with the token they still had, and post to everyone, even though the server's
+member list no longer had them.
+Fix: the server compares each room's LiveKit participants with its member
+list every 10 seconds and removes anyone who isn't on it. The app also holds
+back messages and game moves from anyone not on the server's list, and drops
+them if they still aren't a member after a refresh. Tests:
+`someone_not_in_a_room_is_taken_out_of_its_livekit_room` and `someone who is
+not on the member list can't post, even with a valid token`.
+
+### Photos and translation
+
+**V68. A small photo could claim to be enormous. Medium.**
+A view-once photo is at most 200 KB, but a JPEG's header can say it is 30,000
+by 30,000 pixels. Decoding that to scan or show it would need gigabytes and
+crash the other phone.
+Fix: before anything decodes a photo from the other phone, the app reads the
+size from the header and refuses anything over 1,280 pixels a side (Tapri
+itself sends at most 1,024). The viewer also decodes at no more than that
+width. Tests: `a photo whose header claims a huge size is never decoded or
+shown`, and 20,000 random headers in `R4: a JPEG header reader survives random
+bytes`.
+
+**V69. A translation could show what the filter had blocked. Low.**
+The filter checks messages as they arrive, but a phone number written out in
+words in one language can come back as digits in another.
+Fix: translations pass through the same filter, and are dropped if they fail.
+Test: `a translation that turns into a phone number is not shown`.
+
+**V70. "Watch together" asked you to say yes without saying what to. Low.**
+A stranger could propose any YouTube video, and all you saw was that they
+wanted to watch something.
+Fix: a "See what it is" button looks up the video's title on YouTube (only
+when tapped, so nothing goes to YouTube before you choose), and says plainly
+when a video is age-restricted or private. Nothing plays until you accept.
+
+### Bugs found while testing
+
+Not security issues, but found by the new tests: three in-chat cards (the game
+invite, the watch-together offer and the store's buy buttons) would have
+failed to draw, because the app's buttons are full width by default. Fixed
+with a compact button style, and widget tests now draw each new screen.
+
+### Checked and found fine
+
+- **Games.** Every move is checked on both phones; hidden information (ships,
+  secret words, the drawing word) is committed with a hash and checked when
+  revealed; the random seed is mixed from everyone's committed seeds, so the
+  host can't pick the dice. Coins are only paid when both phones send the
+  same move list and the server's own replay of it ends in a win (10 games
+  have a server replay, checked against 224 shared recorded games). Limits
+  per day, per pair (both ways), shortest game, fewest moves, and no coins
+  between two accounts on one phone.
+- **Store.** Parallel buys of one item pay once; you can only wear what you
+  own; skin colours from the server are checked before use.
+- **Reconnect.** Both people must ask within minutes; both pay or neither;
+  refused after a block or a report either way, or for a chat that ended in
+  one.
+- **Server-only notices.** Photo tickets and tips come from the server as
+  packets with no sender, which no phone can fake. A photo the server didn't
+  announce is dropped.
+- **Verification selfies.** JPEG only, at most 180 KB, encrypted in the
+  database, viewed by staff only through the audited admin route, deleted
+  the moment a decision is made, and after 7 days if nobody decides.
+- **Icebreakers** travel as numbers from the server's list, so they can't
+  carry text. **Events** can only be created by admins, are checked to be live
+  when someone joins with one, and match only people in the same event.
+- **Random packets.** Thousands of random game packets at every one of the 25
+  games, and random packets of every new kind at the chat, never crashed or
+  changed a result.
+- `cargo audit` and `cargo deny`: still clean (the one warning is chrono
+  marked unmaintained, which has no fix and no known flaw). `gitleaks`: no
+  secrets; the only hits are in Flutter's build cache, which isn't committed.
+
+### Round 4 known risks
+
+- **The losing player can refuse to report a coin game.** Then nobody is paid.
+  Coins are small, so this is accepted.
+- **Two people can still trade wins** up to the per-pair cap (2 games a day by
+  default). V65 means those coins can't become money.
+- **The nudity check runs on the phones.** A modified app can skip its own
+  check, but the receiving phone checks every photo again and hides it if it
+  can't. No model file is bundled yet, so photos can't be sent until one is
+  added (see the checklist). Moderators can't see a reported photo, because
+  photos are never stored.
+- **YouTube's content.** A stranger can still propose an upsetting video. The
+  title preview, the accept step and report cover it; Tapri can't force
+  YouTube's restricted mode inside the player.
+- **Voice filters weren't run on a phone.** The Android code follows the Dart
+  version the tests check, but it assumes the audio buffer WebRTC hands it;
+  check it on a device before switching the flag on.
+- **Two people who blocked each other joining a room at the same moment**
+  could both get in; the block check and the join aren't one step. Rare, and
+  either can leave or report.
+- **A gesture selfie can be faked** by a determined person. It raises the bar;
+  it doesn't prove identity.
+
+### Blind spots in round 4
+
+The same as round 3, plus: ML Kit translation, the TFLite scanner, the
+YouTube player, the voice filter and LiveKit's server-sent packets all need a
+real phone and real services, so they were checked from the code and with
+stand-ins only.
+
+Tests after round 4: server 48 unit, 11 API, 5 billing, 6 deploy-file, 18
+feature, 8 property and 40 attack tests; app 123 (plus 2 that need a real server and are skipped). All pass.
+
 ## What you need to set before launch
 
 1. `APP_ENV=prod` and real values for every `CHANGE_ME` in `deploy/.env`.
@@ -763,3 +913,11 @@ taken for the other person leaving` (it fails on the round 2 order).
 12. A release signing key in `app/android/key.properties`.
 13. The grievance officer's details, and the lawyer's view on whether the IT
     Rules' 180-day record keeping conflicts with deleting the number at once.
+14. A nudity-detection model at `app/assets/models/nsfw.tflite` (with a licence
+    that allows use in an app), listed under `assets` in `app/pubspec.yaml`.
+    Until then the app refuses to send or show view-once photos.
+15. Before creator tips are cashed out: a payout provider with KYC, and payout
+    code that pays only tips past `hold_until` and not `disputed` (V66).
+16. People to review verification selfies in the admin dashboard's
+    Verification tab, within a day.
+17. Run voice filters on a real phone before turning on `voice_filters`.

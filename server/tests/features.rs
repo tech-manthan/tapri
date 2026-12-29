@@ -28,6 +28,7 @@ struct T {
     app: Router,
     rooms: Arc<FakeRoomService>,
     db: PgPool,
+    state: AppState,
 }
 
 fn build(db: PgPool, tweak: impl FnOnce(&mut Config), ssv: Option<StaticSsvKeys>) -> T {
@@ -45,7 +46,7 @@ fn build(db: PgPool, tweak: impl FnOnce(&mut Config), ssv: Option<StaticSsvKeys>
     if let Some(k) = ssv {
         state.ssv = Arc::new(k);
     }
-    T { app: tapri_server::build_app(state), rooms, db }
+    T { app: tapri_server::build_app(state.clone()), rooms, db, state }
 }
 
 fn fresh_ip() -> String {
@@ -126,6 +127,11 @@ async fn on(t: &T, keys: &[&str]) {
 
 async fn give_coins(t: &T, user: &str, coins: i32) {
     sqlx::query("UPDATE users SET coins = $2 WHERE id = $1::uuid").bind(user).bind(coins).execute(&t.db).await.unwrap();
+}
+
+/// Coins as if bought in the Play store, so they can be tipped too.
+async fn give_bought_coins(t: &T, user: &str, coins: i32) {
+    sqlx::query("UPDATE users SET coins = $2, tippable_coins = $2 WHERE id = $1::uuid").bind(user).bind(coins).execute(&t.db).await.unwrap();
 }
 
 async fn coins(t: &T, user: &str) -> i32 {
@@ -350,6 +356,10 @@ async fn events_match_only_people_in_the_same_event(db: PgPool) {
         "title": "Too long", "starts_at": now, "ends_at": now + chrono::Duration::days(30)
     }))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
+    // The dashboard lists events, and only with the admin token.
+    let (_, v) = call(&t.app, "GET", "/v1/admin/events", Some(ADMIN), None).await;
+    assert_eq!(v["events"][0]["title"], "Cricket night");
+    assert_eq!(call(&t.app, "GET", "/v1/admin/events", None, None).await.0, StatusCode::UNAUTHORIZED);
     let (a, _) = adult(&t.app, "9300000301", "Asha").await;
     let (b, _) = adult(&t.app, "9300000302", "Bilal").await;
     let (c, _) = adult(&t.app, "9300000303", "Chitra").await;
@@ -608,7 +618,7 @@ async fn tips_move_coins_to_the_creator_less_the_cut(db: PgPool) {
     on(&t, &["creator_rooms"]).await;
     flag(&t, "creator_rooms", json!({ "min_karma": 0, "requires_verified": false })).await;
     let (a, aid, b, bid, c, _) = room_people(&t).await;
-    give_coins(&t, &bid, 100).await;
+    give_bought_coins(&t, &bid, 100).await;
     let (_, v) = call(&t.app, "POST", "/v1/rooms", Some(&a), Some(json!({ "kind": "creator", "topic": "Startups" }))).await;
     let room = v["room_id"].as_str().unwrap().to_string();
     call(&t.app, "POST", &format!("/v1/rooms/{room}/join"), Some(&b), None).await;
@@ -628,4 +638,50 @@ async fn tips_move_coins_to_the_creator_less_the_cut(db: PgPool) {
     // The room hears about it from the server.
     let sent = t.rooms.sent.lock().unwrap();
     assert!(sent.iter().any(|(r, topic, _, d)| r == &room && topic == "srv" && d["t"] == "tip" && d["coins"] == 50));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn free_coins_cant_be_tipped_and_spending_lowers_what_can(db: PgPool) {
+    let t = build(db, |_| {}, None);
+    on(&t, &["creator_rooms"]).await;
+    flag(&t, "creator_rooms", json!({ "min_karma": 0, "requires_verified": false })).await;
+    let (a, _aid, b, bid, _c, _) = room_people(&t).await;
+    let (_, v) = call(&t.app, "POST", "/v1/rooms", Some(&a), Some(json!({ "kind": "creator", "topic": "Startups" }))).await;
+    let room = v["room_id"].as_str().unwrap().to_string();
+    call(&t.app, "POST", &format!("/v1/rooms/{room}/join"), Some(&b), None).await;
+    // 500 coins won in games: none of them can become creator earnings.
+    give_coins(&t, &bid, 500).await;
+    let (_, v) = call(&t.app, "POST", &format!("/v1/rooms/{room}/tips"), Some(&b), Some(json!({ "coins": 50 }))).await;
+    assert_eq!(v["error"], "not_enough_coins");
+    assert_eq!(coins(&t, &bid).await, 500);
+    // 100 bought, then 80 spent elsewhere: only 20 are left to tip.
+    give_bought_coins(&t, &bid, 100).await;
+    sqlx::query("UPDATE users SET coins = coins - 80 WHERE id = $1::uuid").bind(&bid).execute(&t.db).await.unwrap();
+    let (tippable,): (i32,) = sqlx::query_as("SELECT tippable_coins FROM users WHERE id = $1::uuid").bind(&bid).fetch_one(&t.db).await.unwrap();
+    assert_eq!(tippable, 20);
+    let (s, _) = call(&t.app, "POST", &format!("/v1/rooms/{room}/tips"), Some(&b), Some(json!({ "coins": 25 }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = call(&t.app, "POST", &format!("/v1/rooms/{room}/tips"), Some(&b), Some(json!({ "coins": 20 }))).await;
+    assert_eq!(s, StatusCode::OK);
+    let (hold,): (bool,) = sqlx::query_as("SELECT hold_until > now() + interval '100 days' FROM tips LIMIT 1").fetch_one(&t.db).await.unwrap();
+    assert!(hold, "tips wait out the refund window");
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn someone_not_in_a_room_is_taken_out_of_its_livekit_room(db: PgPool) {
+    let t = build(db, |_| {}, None);
+    on(&t, &["group_rooms"]).await;
+    flag(&t, "group_rooms", json!({ "min_karma": 0, "requires_verified": false })).await;
+    let (a, aid, b, bid, _c, _) = room_people(&t).await;
+    let (_, v) = call(&t.app, "POST", "/v1/rooms", Some(&a), Some(json!({ "kind": "group", "topic": "Cricket" }))).await;
+    let room = v["room_id"].as_str().unwrap().to_string();
+    call(&t.app, "POST", &format!("/v1/rooms/{room}/join"), Some(&b), None).await;
+    call(&t.app, "POST", &format!("/v1/rooms/{room}/remove"), Some(&a), Some(json!({ "user_id": bid }))).await;
+    // b still has a LiveKit token and comes back in with it.
+    *t.rooms.present.lock().unwrap() = Some(vec![aid.clone(), bid.clone()]);
+    t.rooms.calls.lock().unwrap().clear();
+    tapri_server::routes::rooms::enforce_members(&t.state).await;
+    let calls = t.rooms.calls.lock().unwrap().clone();
+    assert!(calls.iter().any(|c| c == &format!("remove:{room}:{bid}")), "{calls:?}");
+    assert!(!calls.iter().any(|c| c.contains(&aid)), "{calls:?}");
 }

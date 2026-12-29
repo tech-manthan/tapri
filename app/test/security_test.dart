@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tapri/config.dart';
@@ -10,6 +11,10 @@ import 'package:tapri/services/ads.dart';
 import 'package:tapri/services/billing.dart';
 import 'package:tapri/services/chat_transport.dart';
 import 'package:tapri/state/chat_controller.dart';
+import 'package:tapri/core/flags.dart';
+import 'package:tapri/games/catalog.dart';
+import 'package:tapri/games/hub.dart';
+import 'package:tapri/services/media.dart';
 
 // Tests for the app-side fixes from the security review (docs/security/report.md).
 
@@ -124,6 +129,47 @@ void main() {
     for (var i = 0; i < 20000; i++) {
       final s = String.fromCharCodes(List.generate(r.nextInt(200), (_) => r.nextInt(0x3000) + 1));
       f.check(s);
+    }
+  });
+
+  test('R4 fuzz: random game packets never crash a game or let a cheat through', () async {
+    final r = Random(4);
+    final all = {for (final g in gameCatalog) 'game_${g.key}': {'on': true, 'locked': false, 'tier': 'free', 'config': {}}};
+    final flags = FeatureFlags.fromJson({...all, 'icebreakers': {'on': true, 'locked': false, 'tier': 'free', 'config': {}}});
+    Object junk(int depth) => switch (r.nextInt(depth > 2 ? 5 : 8)) {
+          0 => r.nextInt(1 << 31) - (1 << 30),
+          1 => String.fromCharCodes(List.generate(r.nextInt(30), (_) => r.nextInt(0x2FFF) + 1)),
+          2 => r.nextBool(),
+          3 => r.nextDouble() * 1e9,
+          4 => ['inv', 'acc', 'dec', 'go', 'seed', 'mv', 'sc', 'sr', 'x', 'quit'][r.nextInt(10)],
+          5 => [for (var i = 0; i < r.nextInt(6); i++) junk(depth + 1)],
+          _ => {for (var i = 0; i < r.nextInt(6); i++) ['t', 'g', 'k', 'n', 'm', 'h', 's', 'seats', 'c'][r.nextInt(9)]: junk(depth + 1)},
+        };
+    var sent = 0;
+    for (final spec in gameCatalog) {
+      final hub = GameHub(me: 'me', people: ['them'], send: (p, {to}) async => sent++, flags: flags);
+      // Start a real game so packets hit a live session, then throw junk at it.
+      final s = hub.start(spec);
+      for (var i = 0; i < 800; i++) {
+        final p = <String, dynamic>{'t': junk(0), 'g': r.nextBool() ? s?.gid : junk(0)};
+        for (var k = 0; k < r.nextInt(5); k++) {
+          p[['k', 'n', 'm', 'h', 's', 'seats', 'c', 'mv'][r.nextInt(8)]] = junk(1);
+        }
+        hub.handle(r.nextBool() ? 'them' : 'stranger', p);
+      }
+      await Future<void>.delayed(Duration.zero);
+      // The invite was never accepted, so no game started and nobody won.
+      expect(s == null || s.result == null || s.result!.winners.isEmpty, isTrue, reason: '${spec.key}: junk must never win');
+      hub.endAll();
+    }
+    expect(sent, greaterThan(0));
+  });
+
+  test('R4: a JPEG header reader survives random bytes', () {
+    final r = Random(5);
+    for (var i = 0; i < 20000; i++) {
+      final b = Uint8List.fromList([0xFF, 0xD8, for (var j = 0; j < r.nextInt(300); j++) r.nextBool() ? 0xFF : r.nextInt(256)]);
+      jpegSize(b);
     }
   });
 }

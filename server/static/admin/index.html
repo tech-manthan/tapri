@@ -36,7 +36,7 @@ th{color:var(--t2);font-weight:600}.pill{display:inline-block;padding:2px 10px;b
   <main id="view"></main>
 </div>
 <script>
-const tabs = { stats: "Numbers", reports: "Report queue", flags: "Feature flags", bans: "Bans", grievances: "Grievances" };
+const tabs = { stats: "Numbers", reports: "Report queue", verify: "Verification", events: "Events", flags: "Feature flags", bans: "Bans", grievances: "Grievances" };
 let tab = "stats";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const tok = () => sessionStorage.getItem("tapri_admin");
@@ -58,7 +58,7 @@ function boot() {
 function show(t) {
   tab = t;
   document.getElementById("nav").innerHTML = Object.entries(tabs).map(([k, v]) => `<button class="${k === t ? "on" : ""}" onclick="show('${k}')">${v}</button>`).join("");
-  ({ stats, reports, flags, bans, grievances })[t]();
+  ({ stats, reports, verify, events, flags, bans, grievances })[t]();
 }
 const V = h => document.getElementById("view").innerHTML = h;
 const when = d => d ? new Date(d).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }) : "";
@@ -145,6 +145,54 @@ async function griev(id, status) {
   await api(`/grievances/${id}`, { method: "PATCH", body: JSON.stringify(body) });
   grievances();
 }
+// Selfies are fetched with the token and shown from memory; they never get
+// a URL anyone could open or a browser could cache.
+async function verify() {
+  const { requests } = await api("/verifications");
+  if (!requests.length) return V(`<p>No selfies waiting.</p>`);
+  V(`<p class="lbl">Approve when the selfie shows a real adult doing the gesture asked for. The photo is deleted as soon as you decide.</p>
+    <table><tr><th>Sent</th><th>Nickname</th><th>Gesture asked</th><th>Selfie</th><th></th></tr>${requests.map(r => `
+    <tr><td>${when(r.at)}</td><td>${esc(r.nickname)}</td><td>${esc(r.gesture)}</td>
+    <td><button class="btn ghost" onclick="selfie('${esc(r.id)}', this)">Show</button></td>
+    <td><button class="btn" onclick="decide('${esc(r.id)}', true)">Approve</button>
+        <button class="btn bad" onclick="decide('${esc(r.id)}', false)">Reject</button></td></tr>`).join("")}</table>`);
+}
+async function selfie(id, el) {
+  const r = await fetch(`/v1/admin/verifications/${id}/photo`, { headers: { "authorization": "Bearer " + tok() } });
+  if (!r.ok) return alert("No photo.");
+  const url = URL.createObjectURL(await r.blob());
+  const img = document.createElement("img");
+  img.src = url; img.style.maxWidth = "220px"; img.style.borderRadius = "12px";
+  img.onload = () => URL.revokeObjectURL(url);
+  el.replaceWith(img);
+}
+async function decide(id, approve) {
+  await api(`/verifications/${id}`, { method: "POST", body: JSON.stringify({ approve }) });
+  verify();
+}
+
+async function events() {
+  const { events } = await api("/events");
+  V(`<div class="card"><b>New event</b><br><br>
+      <input id="ev_title" type="text" placeholder="Title, e.g. Cricket night" maxlength="60" style="width:260px">
+      <input id="ev_emoji" type="text" placeholder="🏏" maxlength="8" style="width:60px">
+      <input id="ev_blurb" type="text" placeholder="Short description" maxlength="200" style="width:320px"><br><br>
+      Starts <input id="ev_start" type="datetime-local"> Ends <input id="ev_end" type="datetime-local">
+      <button class="btn" onclick="newEvent()">Create</button>
+      <div class="lbl">Times are your computer's local time. An event runs for up to 7 days.</div></div><br>
+    <table><tr><th>Event</th><th>Starts</th><th>Ends</th><th></th></tr>${events.map(e => `
+    <tr><td>${esc(e.emoji)} <b>${esc(e.title)}</b><div class="lbl">${esc(e.blurb)}</div></td><td>${when(e.starts_at)}</td><td>${when(e.ends_at)}</td>
+    <td><button class="btn bad" onclick="delEvent('${esc(e.id)}')">Delete</button></td></tr>`).join("")}</table>`);
+}
+async function newEvent() {
+  const v = id => document.getElementById(id).value.trim();
+  const start = v("ev_start"), end = v("ev_end");
+  if (!v("ev_title") || !start || !end) return alert("Give a title, a start and an end.");
+  await api("/events", { method: "POST", body: JSON.stringify({ title: v("ev_title"), emoji: v("ev_emoji") || "🎉", blurb: v("ev_blurb"),
+    starts_at: new Date(start).toISOString(), ends_at: new Date(end).toISOString() }) });
+  events();
+}
+async function delEvent(id) { if (confirm("Delete this event?")) { await api(`/events/${id}`, { method: "DELETE" }); events(); } }
 boot();
 </script>
 </body>

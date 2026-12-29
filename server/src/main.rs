@@ -55,6 +55,7 @@ async fn main() {
 
     tapri_server::billing::spawn_refund_sweep(db.clone(), state.billing.clone());
     tapri_server::spawn_retention(db);
+    tapri_server::routes::rooms::spawn_room_guard(state.clone());
     let app = tapri_server::build_app(state);
     let listener = tokio::net::TcpListener::bind(&bind).await.expect("bind");
     tracing::info!("Tapri server on {bind}");

@@ -70,7 +70,7 @@ pub fn router() -> Router<AppState> {
         .route("/admin/grievances", get(admin::list_grievances))
         .route("/admin/grievances/{id}", patch(admin::update_grievance))
         .route("/admin/stats", get(admin::stats))
-        .route("/admin/events", post(extras::admin_create_event))
+        .route("/admin/events", get(extras::admin_list_events).post(extras::admin_create_event))
         .route("/admin/events/{id}", delete(extras::admin_delete_event))
         .route("/admin/verifications", get(extras::admin_list_verifications))
         .route("/admin/verifications/{id}", post(extras::admin_decide_verification))

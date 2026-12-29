@@ -18,6 +18,11 @@ code to the OWASP checklists for servers (ASVS 4.0, level 2) and mobile apps
 | Money: Plus, coins | `users`, `purchases`, `coin_ledger` | Fraud and refund abuse. |
 | Daily limits (skips, ads, voice minutes) | `daily_usage`, `match_log` | The free tier's limits are what sell Plus. |
 | Moderation state (pauses, bans) | `users.status`, `bans` | Safety of everyone else. |
+| Coin game results | Moves held in server memory until checked, then dropped; `game_rewards` 90 days | Coins are paid from them (round 4). |
+| Creator earnings and tips | `users.creator_earnings`, `tips` (held 120 days) | Meant to become money one day: the target of coin farming and refund fraud (V65, V66). |
+| Verification selfies | `verification_requests.photo`, encrypted, deleted on decision or after 7 days | A face, tied to an account. |
+| View-once photos | Phone to phone only; `photo_log` keeps who sent one to whom, 30 days | Unwanted or abusive images; device crashes (V68). |
+| Room membership | Server memory while open; `room_members` 90 days | Who was in which room, for reports. |
 | Server secrets | `deploy/.env` | Unlock everything above. |
 | Availability | The one server, Postgres, LiveKit | A random-chat app with nobody online is dead. |
 
@@ -29,6 +34,8 @@ code to the OWASP checklists for servers (ASVS 4.0, level 2) and mobile apps
 | Signed-in user with a modified app | Send any request or packet, lie about everything the app reports | Skip and ad limits, coin races, fake reports, fake goodbyes, filter bypass | Server decides from its own data or LiveKit's (V8, V29-V31); atomic updates (V10, V11, V61); signed ad callbacks (V9, V42); receive-side filter (V24) |
 | Malicious matched stranger | Talk, send packets, report, block, return with new accounts | Harassment, contact sharing, grudge reports, stalking, recording | Filters both ways, device-wide blocks (V34), reporter standing (V33), deletion doesn't reset (V32), no screenshots (V49) |
 | Account farmer | Many numbers and phones | Fresh skips, report weight, coin farming | 3 accounts per phone (V39), same-phone reporters count once (V33), gifts carry no value out |
+| Coin farmer turning free coins into money | Many accounts, scripted games, refunds | Win trading, tipping farmed or refunded coins to their own creator account | Server replays coin games and caps them per day and per pair (round 4); only bought coins can be tipped (V65); tips held 120 days and marked on refund (V66) |
+| Removed or blocked room member | A LiveKit token valid for 5 more minutes | Coming back into a room to harass | Server removes non-members from LiveKit every 10 seconds; phones ignore non-members (V67) |
 | Insider moderator | Holds the admin token | Reading transcripts, unfair bans, flag changes | Every admin action logged with address (V64); transcripts cleared on resolve and after 30 days (V57). One shared token remains (C1). |
 | Network attacker | Watch or change traffic | Steal sessions and codes | HTTPS only through Caddy, HSTS, release builds refuse http (V26, V53); system CAs only on Android; no pinning (A3) |
 | Compromised dependency | Code that runs inside the server or app | Data theft | `cargo audit`, `cargo deny` (sources and licences), locked builds; small dependency set. Not fully preventable (C3). |

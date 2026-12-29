@@ -64,8 +64,22 @@ None of these are set up yet; the code has placeholders.
    purchase tokens work, and never in prod.
 6. **Grievance officer** name and email (IT Rules, 2021) in `server/src/routes/pages.rs`.
 7. **Lawyer review** of the privacy policy and terms (DPDP Act, 2023, IT Rules).
+8. **Nudity-detection model** for view-once photos at `app/assets/models/nsfw.tflite`,
+   listed under `assets` in `app/pubspec.yaml`. Without it, photos can't be sent.
+9. **Payouts for creator tips**: a payout provider with KYC. Tips are held for
+   120 days before they could be paid (see docs/security/report.md, V66).
+10. **Verification reviewers** for the admin dashboard's Verification tab.
+11. **A real phone test** of voice filters, translation, photos and watching
+    together before their flags go on: none of them could run on the build machine.
 
 ## Feature flags
+
+The features added on December 29, 2026, all off until you switch them on:
+25 games under `icebreakers` (each also has its own `game_<name>` flag;
+`game_rewards` pays coins for the 10 server-checked ones), `themes_skins`,
+`voice_filters`, `timed_events`, `reconnect`, `boost`, `group_rooms`,
+`voice_rooms`, `creator_rooms`, `watch_together`, `view_once_photos`,
+`live_translation`, `karma_score`, `verified_badge` and `plus_subscription`.
 
 Every feature in the plan is a row in `feature_flags`, seeded by the migrations.
 Phase 1 features are on; everything else starts off. Switch them on from the

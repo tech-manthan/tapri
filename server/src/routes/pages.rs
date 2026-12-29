@@ -160,6 +160,12 @@ pub async fn privacy_page() -> Html<String> {
 <li><b>What we keep about you:</b> your phone number, encrypted, and a keyed hash of it (to sign you in and to stop banned people coming back); your date of birth, encrypted, and birth year; your nickname, avatar, interests, languages and region; coins, Plus status and purchases; and a random id for each phone you sign in on.</li>
 <li><b>Who you matched with</b> and when is kept for 90 days for safety and lawful requests, then deleted. Reports you make or that are made about you are kept until handled, then for 90 days.</li>
 <li><b>When you delete your account,</b> your number, birth date, profile, friends, blocks and coins are removed at once. We keep the phone ids and a keyed hash of your number for up to 30 days so deleting can't be used to dodge a ban or a review, plus any ban, the 90-day match record, open reports and purchase records that tax law needs.</li>
+<li><b>Games:</b> moves go phone to phone. For games that win coins, both phones send the moves to us at the end so we can check the winner; we check them in memory and drop them, and keep only who won, for 90 days.</li>
+<li><b>View-once photos</b> go phone to phone and are never on our servers. Both phones check a photo for nudity on the phone itself. We keep a record that a photo was sent, from whom to whom and when (not the photo), for 30 days.</li>
+<li><b>Getting verified:</b> the selfie you send is stored encrypted until someone on our team checks it, then deleted at once; if nobody has checked it within 7 days, it is deleted anyway.</li>
+<li><b>Rooms:</b> room messages go phone to phone and are never stored, as in one-to-one chats. We keep which rooms you joined and when for 90 days, so reports can be checked. Tips are kept as purchase records.</li>
+<li><b>Translation</b> happens on your phone. The first time you use it, your phone downloads a language pack from Google (ML Kit); your messages are never sent anywhere to be translated.</li>
+<li><b>Watching together</b> plays the video in YouTube's player (youtube-nocookie.com), so YouTube sees your device while it plays, and when you tap to see a video's title.</li>
 <li><b>Ads:</b> we show Google AdMob ads, which may use your device's advertising ID. You can reset or limit it in Android settings.</li>
 <li><b>Delete:</b> in the app under Me, or at <a href="/account/delete">/account/delete</a>.</li>
 <li><b>Contact:</b> our <a href="/grievance">grievance officer</a>.</li>

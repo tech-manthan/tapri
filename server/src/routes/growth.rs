@@ -259,7 +259,8 @@ pub async fn verify_purchase(
             sqlx::query("UPDATE purchases SET checked_at = now() WHERE purchase_token = $1").bind(&req.purchase_token).execute(&mut *tx).await?;
         }
         Verified::Coins { amount } => {
-            sqlx::query("UPDATE users SET coins = coins + $2 WHERE id = $1").bind(u.id).bind(amount).execute(&mut *tx).await?;
+            // Bought coins can be tipped; free ones can't (see migration 0007).
+            sqlx::query("UPDATE users SET coins = coins + $2, tippable_coins = tippable_coins + $2 WHERE id = $1").bind(u.id).bind(amount).execute(&mut *tx).await?;
             sqlx::query("UPDATE purchases SET granted_coins = $2 WHERE purchase_token = $1")
                 .bind(&req.purchase_token)
                 .bind(amount)

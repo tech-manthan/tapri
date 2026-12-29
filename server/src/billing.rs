@@ -329,6 +329,13 @@ pub async fn take_back_voided(db: &sqlx::PgPool, verifier: &dyn PurchaseVerifier
                 if taken < take {
                     tracing::warn!(%user, spent = take - taken, "refunded coins were already spent");
                 }
+                // Coins from a refunded purchase may have gone to a creator as
+                // tips: those tips must never be paid out without a look.
+                sqlx::query("UPDATE tips SET disputed = TRUE WHERE from_user = $1 AND created_at > now() - interval '120 days'")
+                    .bind(user)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
             }
             None => {}
         }

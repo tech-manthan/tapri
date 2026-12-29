@@ -53,6 +53,9 @@ pub fn me_view(state: &AppState, u: &UserRow) -> Value {
         "coins": u.coins,
         "verified": u.verified,
         "created_at": u.created_at,
+        "chat_skin": u.chat_skin,
+        "profile_theme": u.profile_theme,
+        "creator_earnings": u.creator_earnings,
     })
 }
 

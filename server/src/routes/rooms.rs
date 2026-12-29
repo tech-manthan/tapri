@@ -125,6 +125,35 @@ async fn sweep(state: &AppState) {
     }
 }
 
+/// A LiveKit token stays valid for a few minutes, so someone removed from a
+/// room (or who left, or was banned) could rejoin with it. Every few seconds
+/// we compare who LiveKit has in each room with our member list and take out
+/// anyone who isn't on it.
+pub async fn enforce_members(state: &AppState) {
+    sweep(state).await;
+    let rooms: Vec<(String, Vec<String>)> = {
+        let map = state.room_hub.rooms.lock().unwrap();
+        map.iter().map(|(id, r)| (id.clone(), r.members.keys().map(|k| k.to_string()).collect())).collect()
+    };
+    for (id, members) in rooms {
+        let Ok(present) = state.rooms.participants(&id).await else { continue };
+        for who in present.into_iter().filter(|p| !members.contains(p)) {
+            tracing::info!(room = %id, "removing someone who isn't a member");
+            let _ = state.rooms.remove_participant(&id, &who).await;
+        }
+    }
+}
+
+pub fn spawn_room_guard(state: AppState) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(10));
+        loop {
+            tick.tick().await;
+            enforce_members(&state).await;
+        }
+    });
+}
+
 #[derive(Deserialize)]
 pub struct ListQuery {
     pub kind: String,
@@ -426,12 +455,19 @@ pub async fn tip(State(state): State<AppState>, ActiveUser(u): ActiveUser, Path(
     }
     let creator_coins = (i64::from(req.coins) * i64::from(100 - cut) / 100) as i32;
     let mut tx = state.db.begin().await?;
-    let row: Option<(i32,)> = sqlx::query_as("UPDATE users SET coins = coins - $2 WHERE id = $1 AND coins >= $2 RETURNING coins")
-        .bind(u.id)
-        .bind(req.coins)
-        .fetch_optional(&mut *tx)
-        .await?;
-    let Some((balance,)) = row else { return Err(AppError::bad_request("not_enough_coins", "You don't have enough coins.")) };
+    // Only bought coins can be tipped, so coins farmed from games or streaks
+    // never turn into creator earnings.
+    let row: Option<(i32,)> = sqlx::query_as(
+        "UPDATE users SET coins = coins - $2, tippable_coins = tippable_coins - $2
+          WHERE id = $1 AND coins >= $2 AND tippable_coins >= $2 RETURNING coins",
+    )
+    .bind(u.id)
+    .bind(req.coins)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((balance,)) = row else {
+        return Err(AppError::bad_request("not_enough_coins", "Tips use coins you bought, and you don't have enough of those."));
+    };
     sqlx::query("UPDATE users SET creator_earnings = creator_earnings + $2 WHERE id = $1").bind(host).bind(creator_coins).execute(&mut *tx).await?;
     sqlx::query("INSERT INTO tips (id, room_id, from_user, to_user, coins, creator_coins) VALUES ($1, $2, $3, $4, $5, $6)")
         .bind(Uuid::new_v4())
