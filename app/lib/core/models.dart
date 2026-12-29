@@ -203,7 +203,9 @@ class ChatMessage {
   final String text;
   final DateTime at;
 
-  /// 'text' for a typed message, 'gift' for a gift line shown in the chat.
+  /// 'text' for a typed message, 'gift' for a gift line, 'game' for a line
+  /// about a game, 'gametext' for something typed in a game, 'ice' for an
+  /// icebreaker card.
   final String kind;
 
   /// Set when a message from the other side broke the filter. The screen shows
@@ -214,6 +216,9 @@ class ChatMessage {
       {required this.id, required this.mine, required this.text, required this.at, this.kind = 'text', this.hiddenNote});
 
   bool get isGift => kind == 'gift';
+
+  /// A line the app wrote, not something a person typed.
+  bool get isNote => kind == 'gift' || kind == 'game' || kind == 'ice';
   bool get isHidden => hiddenNote != null;
 
   /// What the chat screen shows.

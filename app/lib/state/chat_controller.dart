@@ -4,7 +4,9 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/content_filter.dart';
+import '../core/flags.dart';
 import '../core/models.dart';
+import '../games/hub.dart';
 import '../services/chat_transport.dart';
 
 enum ChatPhase { connecting, live, ended }
@@ -38,8 +40,52 @@ class ChatController extends ChangeNotifier {
   final _seen = <String>{};
   final _rand = Random();
 
-  ChatController({required this.match, required this.transport, ContentFilter? filter})
-      : filter = filter ?? ContentFilter();
+  /// Games in this chat, when games are switched on and we know who we are.
+  GameHub? games;
+
+  ChatController({required this.match, required this.transport, ContentFilter? filter, String? myId, FeatureFlags flags = FeatureFlags.empty})
+      : filter = filter ?? ContentFilter() {
+    if (myId != null) {
+      games = GameHub(
+        me: myId,
+        people: [match.peer.id],
+        send: (p, {to}) => transport.sendGame(p, to: to),
+        flags: flags,
+        names: {match.peer.id: match.peer.nickname},
+        displayText: (t) {
+          final v = this.filter.check(t);
+          return v == FilterResult.ok ? t : ContentFilter.hiddenNote(v);
+        },
+        refuseText: (t) {
+          final v = this.filter.check(t);
+          return v == FilterResult.ok ? null : ContentFilter.explain(v);
+        },
+      )
+        ..onLine = _gameLine
+        ..onTyped = _gameTyped;
+    }
+  }
+
+  void _gameLine(String line) {
+    final now = DateTime.now();
+    _add(ChatMessage(id: 'G${now.microsecondsSinceEpoch}', mine: false, text: line, at: now, kind: 'game'));
+    notifyListeners();
+  }
+
+  /// Text typed in a game joins the chat's history, so a report carries it
+  /// like any other message.
+  void _gameTyped(String from, String text) {
+    final now = DateTime.now();
+    final mine = from != match.peer.id;
+    final v = filter.check(text);
+    _add(ChatMessage(
+        id: 'T${now.microsecondsSinceEpoch}',
+        mine: mine,
+        text: text,
+        at: now,
+        kind: 'gametext',
+        hiddenNote: mine || v == FilterResult.ok ? null : ContentFilter.hiddenNote(v)));
+  }
 
   Future<void> start() async {
     _sub = transport.events.listen(_onEvent);
@@ -65,6 +111,9 @@ class ChatController extends ChangeNotifier {
         _add(ChatMessage(id: 'g${now.microsecondsSinceEpoch}', mine: false, text: '${g.emoji} ${g.name}', at: now, kind: 'gift'));
       case PeerMediaChanged():
         break;
+      case PeerGamePacket(:final from, :final packet):
+        games?.handle(from, packet);
+        return;
       case PeerMessage(:final id, :final text, :final at):
         if (!_seen.add('p$id')) return;
         peerTyping = false;
@@ -179,7 +228,7 @@ class ChatController extends ChangeNotifier {
 
   /// The messages a report carries: the last 20, both sides.
   List<ChatMessage> lastForReport() {
-    final typed = messages.where((m) => !m.isGift).toList();
+    final typed = messages.where((m) => !m.isNote).toList();
     return typed.length <= reportWindow ? typed : typed.sublist(typed.length - reportWindow);
   }
 
@@ -198,6 +247,7 @@ class ChatController extends ChangeNotifier {
 
   void _end(String reason) {
     if (phase == ChatPhase.ended) return;
+    games?.endAll();
     phase = ChatPhase.ended;
     endReason = reason;
     peerTyping = false;

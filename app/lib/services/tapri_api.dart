@@ -126,6 +126,14 @@ class TapriApi {
   }
 
   /// Returns the coins left.
+  /// Tell the server a coin game started in this chat.
+  Future<void> startGame(String roomId, String gid, String game) => api.post('/games', {'room_id': roomId, 'gid': gid, 'game': game});
+
+  /// Send the finished game's moves. Returns coins won, when the server has
+  /// both players' moves and its replay agrees.
+  Future<int?> reportGame(String gid, int seat, List<Map<String, dynamic>> moves) async =>
+      ((await api.post('/games/$gid/result', {'seat': seat, 'moves': moves}))['coins_won'] as num?)?.toInt();
+
   Future<int> sendGift(String roomId, String giftKey) async =>
       ((await api.post('/gifts', {'room_id': roomId, 'gift_key': giftKey}))['coins'] as num?)?.toInt() ?? 0;
 }

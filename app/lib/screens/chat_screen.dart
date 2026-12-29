@@ -7,7 +7,10 @@ import '../state/app_state.dart';
 import '../state/chat_controller.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../games/catalog.dart';
+import '../games/session.dart';
 import 'matching_screen.dart';
+import 'games_sheet.dart';
 import 'gift_sheet.dart';
 import 'report_sheet.dart';
 
@@ -29,9 +32,18 @@ class _ChatScreenState extends State<ChatScreen> {
   void initState() {
     super.initState();
     final app = context.read<AppState>();
-    chat = ChatController(match: widget.match, transport: app.newTransport(), filter: app.filter)
+    chat = ChatController(match: widget.match, transport: app.newTransport(), filter: app.filter, myId: app.me?.id, flags: app.flags)
       ..addListener(_onChange)
       ..start();
+    final hub = chat.games;
+    if (hub != null) {
+      hub.addListener(_onChange);
+      // Coin games: the server replays the finished game before paying out.
+      if (app.flags.usable('game_rewards')) {
+        hub.onRatedStart = (g) => app.api.startGame(widget.match.roomId, g.gid, g.kind.key).catchError((_) {});
+        hub.onRatedEnd = (g) => _reportGame(g);
+      }
+    }
     if (app.flags.usable('gifts_coins')) _loadGifts(app);
   }
 
@@ -43,6 +55,20 @@ class _ChatScreenState extends State<ChatScreen> {
       app.setCoins(coins);
     } catch (_) {}
   }
+
+  Future<void> _reportGame(GameSession g) async {
+    if (g.forfeit || g.engine?.result == null) return;
+    final app = context.read<AppState>();
+    try {
+      final coins = await app.api.reportGame(g.gid, g.mySeat, g.movesForServer);
+      if (coins != null && coins > 0 && mounted) {
+        showSnack(context, 'You won $coins coins.');
+        await app.refresh();
+      }
+    } catch (_) {}
+  }
+
+  void _openGames() => showGamesSheet(context, hub: chat.games!);
 
   void _onChange() {
     if (!mounted) return;
@@ -58,6 +84,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    chat.games?.removeListener(_onChange);
     chat.removeListener(_onChange);
     chat.dispose();
     _input.dispose();
@@ -196,6 +223,13 @@ class _ChatScreenState extends State<ChatScreen> {
                 onPressed: _friendAsked ? null : _addFriend,
                 icon: Icon(_friendAsked ? Icons.favorite : Icons.favorite_border),
               ),
+            if (chat.games != null && chat.games!.available().isNotEmpty && !ended)
+              IconButton(
+                key: const Key('games'),
+                tooltip: 'Play a game',
+                onPressed: _openGames,
+                icon: const Icon(Icons.sports_esports),
+              ),
             if (app.flags.usable('gifts_coins') && !ended)
               IconButton(
                 key: const Key('gift'),
@@ -229,7 +263,21 @@ class _ChatScreenState extends State<ChatScreen> {
                   Panel(key: const Key('icebreaker'), child: Text('💡 ${widget.match.icebreaker}', style: t.bodyLarge)),
                 ],
                 const SizedBox(height: 12),
-                for (final m in chat.messages) m.isGift ? _GiftLine(m) : _Bubble(m),
+                for (final m in chat.messages)
+                  m.isGift
+                      ? _GiftLine(m)
+                      : (m.kind == 'game' ? _NoteLine(m) : _Bubble(m)),
+                if (chat.games?.current case final g? when g.phase == SessionPhase.invited)
+                  _InviteCard(session: g, onOpen: _openGames),
+                if (chat.games?.current case final g? when g.active && g.phase != SessionPhase.invited)
+                  Center(
+                    child: TextButton.icon(
+                      key: const Key('game_open'),
+                      onPressed: _openGames,
+                      icon: const Icon(Icons.sports_esports),
+                      label: Text('Back to ${gameByKey(g.kind.key)?.name ?? 'the game'}'),
+                    ),
+                  ),
                 if (ended) ...[
                   const SizedBox(height: 16),
                   Center(child: Text(_endText(chat.endReason), key: const Key('ended'), style: t.bodyMedium)),
@@ -288,6 +336,46 @@ class _ChatScreenState extends State<ChatScreen> {
         'connect_failed' => "Couldn't connect. Try the next person.",
         _ => 'They left the chat.',
       };
+}
+
+class _NoteLine extends StatelessWidget {
+  final ChatMessage m;
+  const _NoteLine(this.m);
+  @override
+  Widget build(BuildContext context) => Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Pill('🎮 ${m.text}', color: TapriColors.of(context).text2),
+        ),
+      );
+}
+
+class _InviteCard extends StatelessWidget {
+  final GameSession session;
+  final VoidCallback onOpen;
+  const _InviteCard({required this.session, required this.onOpen});
+
+  @override
+  Widget build(BuildContext context) {
+    final spec = gameByKey(session.kind.key);
+    return Panel(
+      key: const Key('game_invite'),
+      child: Row(children: [
+        Text(spec?.emoji ?? '🎮', style: const TextStyle(fontSize: 28)),
+        const SizedBox(width: 12),
+        Expanded(child: Text('Play ${spec?.name ?? 'a game'}?')),
+        TextButton(key: const Key('game_decline'), onPressed: session.decline, child: const Text('No thanks')),
+        FilledButton(
+          key: const Key('game_accept'),
+          onPressed: () {
+            session.accept();
+            onOpen();
+          },
+          child: const Text('Play'),
+        ),
+      ]),
+    );
+  }
 }
 
 class _GiftLine extends StatelessWidget {

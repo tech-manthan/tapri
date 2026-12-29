@@ -42,6 +42,7 @@ p256 = { version = "0.14", features = ["ecdsa", "pem"] }
 hyper = { version = "1", features = ["server", "http1", "http2"] }
 tower = { version = "0.5", features = ["util"] }
 hyper-util = { version = "0.1", features = ["server-auto", "tokio", "http1", "http2"] }
+cozy-chess = "0.3"
 
 [dev-dependencies]
 proptest = "1"

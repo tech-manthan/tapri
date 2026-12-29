@@ -10,6 +10,7 @@ pub mod config;
 pub mod crypto;
 pub mod error;
 pub mod flags;
+pub mod games;
 pub mod livekit;
 pub mod matching;
 pub mod otp;

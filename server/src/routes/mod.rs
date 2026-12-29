@@ -1,6 +1,7 @@
 pub mod admin;
 pub mod app_config;
 pub mod auth;
+pub mod games;
 pub mod growth;
 pub mod matching;
 pub mod me;
@@ -36,6 +37,8 @@ pub fn router() -> Router<AppState> {
         .route("/purchases/verify", post(growth::verify_purchase))
         .route("/gifts", get(growth::list_gifts).post(growth::send_gift))
         .route("/boost", post(growth::buy_boost))
+        .route("/games", post(games::start_game))
+        .route("/games/{gid}/result", post(games::game_result))
         .route("/friends", get(growth::list_friends).post(growth::request_friend))
         .route("/friends/{id}", delete(growth::remove_friend))
         .route("/friends/{id}/chat", post(growth::chat_with_friend))

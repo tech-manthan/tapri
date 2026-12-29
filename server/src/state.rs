@@ -29,6 +29,7 @@ pub struct AppState {
     pub buddy: Arc<dyn BuddyProvider>,
     pub billing: Arc<dyn PurchaseVerifier>,
     pub ssv: Arc<dyn crate::ssv::SsvKeys>,
+    pub games: Arc<crate::routes::games::GameReports>,
 }
 
 impl AppState {
@@ -61,6 +62,7 @@ impl AppState {
                 client: crate::http_client(),
                 cache: Default::default(),
             }),
+            games: Arc::new(Default::default()),
         }
     }
 }
